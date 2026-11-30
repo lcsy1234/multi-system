@@ -103,3 +103,63 @@ export async function inspectDate(
     db.close();
   }
 }
+
+export type FilterChoice = { value: string; label: string };
+
+export async function readFilterChoices(source: SourceMeta, keys: string[], signal: AbortSignal): Promise<Record<string, FilterChoice[]>> {
+  const columns = keys.map(key => {
+    const pair = key.endsWith("_name") ? key.replace(/_name$/, "_code") : key.endsWith("_code") ? key.replace(/_code$/, "_name") : "";
+    return { key, index: source.fields.findIndex(field => field.key === key), pair: source.fields.findIndex(field => field.key === pair), entries: new Map<string, Set<string>>() };
+  });
+  const db = await inspectionDB();
+  try {
+    let range = sourceRange(source.id);
+    while (!signal.aborted) {
+      const tx = db.transaction("records");
+      const page = tx.objectStore("records").getAll(range, 256);
+      await committed(tx);
+      const rows: InspectionRecord[] = page.result;
+      for (const row of rows) for (const column of columns) {
+        const value = row.values[column.index];
+        if (!value) continue;
+        if (!column.entries.has(value)) column.entries.set(value, new Set());
+        const paired = row.values[column.pair];
+        if (paired && paired !== value) column.entries.get(value)!.add(paired);
+      }
+      if (rows.length < 256) break;
+      range = IDBKeyRange.bound([source.id, rows[rows.length - 1].code], [source.id, []], true);
+    }
+    return Object.fromEntries(columns.map(column => [column.key, Array.from(column.entries, ([value, aliases]) => ({ value, label: aliases.size ? `${value}（${Array.from(aliases).join("、")}）` : value }))]));
+  } finally { db.close(); }
+}
+
+export async function inspectFilteredDate(source: SourceMeta, date: string, code: string, keys: string[], values: Record<string, string>, signal: AbortSignal) {
+  const db = await inspectionDB();
+  try {
+    if (signal.aborted) throw new Error("查询已取消");
+    const tx = db.transaction("records");
+    const abort = () => tx.abort();
+    signal.addEventListener("abort", abort);
+    try {
+      const done = committed(tx);
+      const columns = keys.map(key => ({ key, index: source.fields.findIndex(field => field.key === key) }));
+      const rows: InspectionRecord[] = [];
+      let count = 0;
+      const request = tx.objectStore("records").index("planned").openCursor([source.id, date]);
+      request.onsuccess = () => {
+        const cursor = request.result;
+        if (!cursor) return;
+        const record: InspectionRecord = cursor.value;
+        let matches = !code || record.code === code;
+        for (const column of columns) {
+          const value = record.values[column.index];
+          if (values[column.key] && values[column.key] !== value) matches = false;
+        }
+        if (matches && ++count <= 20) rows.push(record);
+        cursor.continue();
+      };
+      await done;
+      return { rows, count };
+    } finally { signal.removeEventListener("abort", abort); }
+  } finally { db.close(); }
+}

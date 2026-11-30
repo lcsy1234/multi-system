@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Select } from "antd";
 import { openSheets, templateFieldName, type SheetView } from "./templateSheet";
 import {
@@ -18,7 +18,7 @@ function Sheet({
 }: {
   view: SheetView;
   edits?: Record<string, string>;
-  annotations?: Record<string, { key: string; label?: string; value: string }>;
+  annotations?: Record<string, { key: string; label?: string; value?: string }>;
   onEdit?: (address: string, text: string) => void;
   label?: string;
 }) {
@@ -83,7 +83,7 @@ function Sheet({
                       {note && <div className="cell-binding">
                         <strong>已绑定{note.label && ` · ${note.label}`}</strong>
                         <code>{note.key}</code>
-                        <span>取值：{note.value}</span>
+                        {note.value !== undefined && <span>取值：{note.value}</span>}
                       </div>}
                     </td>
                   );
@@ -157,6 +157,8 @@ export default function TemplateWorkbench() {
     return true;
   }
   const view = sheets[index];
+  const boundKeys = useMemo(() => new Set(Object.values(draft?.bindings ?? {}).flatMap(Object.values)), [draft?.bindings]);
+  const filterFields = useMemo(() => (draft?.filterFields ?? []).filter(key => boundKeys.has(key)), [draft?.filterFields, boundKeys]);
   function selectCell(address: string, text: string) {
     if (!draft || !leaveCell()) return;
     setEdit({ address, text: draft.edits[view.name]?.[address] ?? text });
@@ -165,7 +167,7 @@ export default function TemplateWorkbench() {
   const bindings = Object.entries(draft?.bindings?.[view?.name] ?? {});
   const annotations = showBindings ? Object.fromEntries(bindings.map(([address, key]) => {
     const position = selection?.meta.fields.findIndex(field => field.key === key) ?? -1;
-    const value = selection && position < 0 ? "数据源中没有此字段" : !selection?.row ? "待取值" : selection.row.values[position] || "字段为空，请核对";
+    const value = selection && position < 0 ? "数据源中没有此字段" : !selection?.row ? undefined : selection.row.values[position] || "字段为空，请核对";
     return [address, { key, label: selection?.meta.fields[position]?.label, value }];
   })) : undefined;
   function filled(sheet: SheetView) {
@@ -398,7 +400,13 @@ export default function TemplateWorkbench() {
         )}
       </fieldset>
       <p role="status">{busy ? "正在读取或保存模板…" : notice}</p>
-      <InspectionSource onSelection={setSelection} />
+      <InspectionSource onSelection={setSelection} boundKeys={boundKeys} filterFields={filterFields} templateId={draft?.id}
+        onFiltersChange={filterFields => {
+          if (!draft) return;
+          setDraft({ ...draft, filterFields });
+          setDirty(true);
+          setNotice("筛选项已调整，请保存模板");
+        }} />
       {draft && (
         <button
           disabled={!canGenerate || busy}

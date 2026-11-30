@@ -5,6 +5,7 @@ export type TemplateDraft = {
   updated: number;
   edits: Record<string, Record<string, string>>;
   bindings?: Record<string, Record<string, string>>;
+  filterFields?: string[];
 };
 
 async function database(): Promise<IDBDatabase> {

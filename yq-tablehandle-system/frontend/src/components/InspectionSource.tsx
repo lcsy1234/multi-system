@@ -1,8 +1,12 @@
 import { useEffect, useRef, useState } from "react";
+import { AutoComplete } from "antd";
 import ImportWorker from "./inspection.worker.ts?worker&inline";
 import {
   currentSource,
   inspectDate,
+  inspectFilteredDate,
+  readFilterChoices,
+  type FilterChoice,
   type InspectionRecord,
   type SourceMeta,
 } from "./inspectionStore";
@@ -17,9 +21,17 @@ export type SourceSelection = {
 
 export default function InspectionSource({
   onSelection,
+  boundKeys, filterFields, onFiltersChange, templateId,
 }: {
   onSelection: (selection?: SourceSelection) => void;
+  boundKeys: Set<string>;
+  filterFields: string[];
+  onFiltersChange: (fields: string[]) => void;
+  templateId?: string;
 }) {
+  const [values, setValues] = useState<Record<string, string>>({});
+  const [choices, setChoices] = useState<Record<string, FilterChoice[]>>({});
+  const [search, setSearch] = useState("");
   const [source, setSource] = useState<SourceMeta>(),
     [progress, setProgress] = useState<number>(),
     [error, setError] = useState("");
@@ -35,6 +47,16 @@ export default function InspectionSource({
     }>(),
     [sample, setSample] = useState(0);
   const activeWorker = useRef<Worker>();
+  useEffect(() => { setValues({}); }, [templateId, source?.id]);
+  useEffect(() => {
+    setChoices({});
+    if (!source || !filterFields.length) return;
+    const controller = new AbortController();
+    readFilterChoices(source, filterFields, controller.signal).then(next => {
+      if (!controller.signal.aborted) setChoices(next);
+    }).catch(() => { if (!controller.signal.aborted) setError("筛选候选值读取失败，仍可手填筛选值。"); });
+    return () => controller.abort();
+  }, [source, filterFields]);
   useEffect(() => {
     let live = true;
     currentSource()
@@ -54,8 +76,13 @@ export default function InspectionSource({
     setResult(undefined);
     setSample(0);
     onSelection(undefined);
-    if (source && date && progress === undefined)
-      inspectDate(source.id, date, code.trim())
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => {
+      if (!source || !date || progress !== undefined) return;
+      const query = filterFields.length
+        ? inspectFilteredDate(source, date, code.trim(), filterFields, values, controller.signal)
+        : inspectDate(source.id, date, code.trim());
+      query
         .then((next) => {
           if (live) {
             setResult(next);
@@ -71,10 +98,13 @@ export default function InspectionSource({
         .catch(() => {
           if (live) setError("无法读取巡检记录，请重新选择日期");
         });
+    }, filterFields.length ? 150 : 0);
     return () => {
       live = false;
+      clearTimeout(timer);
+      controller.abort();
     };
-  }, [source, date, code, progress, onSelection]);
+  }, [source, date, code, progress, onSelection, filterFields, values]);
   function importFile(file: File) {
     setProgress(0);
     setError("");
@@ -101,6 +131,16 @@ export default function InspectionSource({
     worker.postMessage(file);
   }
   const record = result?.rows[sample];
+  const available = source?.fields.filter(field => boundKeys.has(field.key)) ?? [];
+  const nextField = available.find(field => !filterFields.includes(field.key));
+  function replaceFilter(oldKey: string, newKey?: string) {
+    setValues(previous => {
+      const updated = { ...previous };
+      delete updated[oldKey];
+      return updated;
+    });
+    onFiltersChange(filterFields.flatMap(key => key !== oldKey ? [key] : newKey ? [newKey] : []));
+  }
   return (
     <section aria-label="巡检数据源">
       <h3>巡检数据源</h3>
@@ -144,9 +184,28 @@ export default function InspectionSource({
               placeholder="精确匹配"
             />
           </label>
+          <section aria-label="变量筛选">
+            <h4>变量筛选</h4>
+            <p>{available.length ? "点击筛选值查看整份数据中的选项，输入部分名称或编码即可搜索。也可手填完整值；留空不限，多项须同时匹配。" : "先在模板里确认变量绑定，即可添加对应的筛选项。"}</p>
+            {filterFields.map((key, index) => <div className="example-row" key={key}>
+              <label>筛选字段 {index + 1}<select value={key} onChange={event => replaceFilter(key, event.target.value)}>
+                {!available.some(field => field.key === key) && <option value={key}>{key}（数据源中不存在）</option>}
+                {available.filter(field => field.key === key || !filterFields.includes(field.key)).map(field => <option key={field.key} value={field.key}>{field.label} · {field.key}</option>)}
+              </select></label>
+              <div><label htmlFor={`inspection-value-${index}`}>筛选值 {index + 1}</label>
+                <AutoComplete id={`inspection-value-${index}`} style={{ width: 260, maxWidth: "100%" }} allowClear showArrow
+                  placeholder="请选择，或输入名称 / 编码" value={values[key] ?? ""} onFocus={() => setSearch("")}
+                  onSearch={setSearch} onChange={value => setValues(previous => ({ ...previous, [key]: value }))}
+                  options={(choices[key] ?? []).filter(option => option.label.toLowerCase().includes(search.trim().toLowerCase())).slice(0, 200)}
+                  notFoundContent={choices[key] ? "暂无匹配选项，可手填完整值" : "正在读取候选值…"} />
+              </div>
+              <button type="button" onClick={() => replaceFilter(key)}>移除筛选项 {index + 1}</button>
+            </div>)}
+            <button type="button" disabled={!nextField} onClick={() => nextField && onFiltersChange([...filterFields, nextField.key])}>添加筛选项</button>
+          </section>
           {result?.count === 0 && (
             <p>
-              {code
+              {filterFields.some(key => values[key]) ? "未找到记录，请核对筛选条件。" : code
                 ? "没有同时匹配日期和任务编码的记录"
                 : "当前导出文件没有该日期的数据"}
             </p>
@@ -156,7 +215,7 @@ export default function InspectionSource({
               <p>
                 命中 {result.count} 条。
                 {result.count > 1
-                  ? "请填写任务编码缩小范围；以下仅为样例预览。"
+                  ? "请用任务编码或变量筛选缩小范围；以下仅为样例预览。"
                   : ""}
               </p>
               <label>

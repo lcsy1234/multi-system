@@ -83,12 +83,36 @@ test("巡检导入一次，按计划日期查数；空日期不冒用历史数�
     const preview = page.getByRole("table", { name: "模板草稿" });
     const firstBinding = preview.locator('[data-address="D6"]');
     const templateText = await firstBinding.getByRole("button").textContent();
-    assert.match(await firstBinding.innerText(), /实测值\s+exec_value\s+取值：待取值/);
+    assert.match(await firstBinding.innerText(), /实测值\s+exec_value/);
+    assert.equal(await firstBinding.getByText(/^取值：/).count(), 0);
     assert.equal(await page.getByRole("table", { name: "原件" }).getByText("exec_value").count(), 0);
     assert.equal(
       await page.getByRole("button", { name: "生成本次报表" }).isDisabled(),
       true,
     );
+    await page.getByRole("button", { name: "添加筛选项" }).click();
+    await page.getByRole("button", { name: "添加筛选项" }).click();
+    assert.deepEqual(await page.getByLabel("筛选字段 1").inputValue(), "exec_value");
+    await page.getByLabel("巡检计划日期").fill("2025-11-03");
+    await page.getByText("当前导出文件没有该日期的数据", { exact: true }).waitFor();
+    const filterValue = page.getByRole("combobox", { name: "筛选值 1" });
+    await filterValue.click();
+    const option = page.locator('.ant-select-item-option[title="17"]');
+    await option.waitFor();
+    await filterValue.fill("7");
+    await option.click();
+    assert.equal(await filterValue.inputValue(), "17");
+    await page.getByLabel("巡检计划日期").fill("2025-11-02");
+    await page.getByLabel("筛选值 2").fill("1");
+    await page.getByText("未找到记录，请核对筛选条件。").waitFor();
+    await page.getByLabel("筛选值 2").fill("0");
+    await firstBinding.getByText("取值：17", { exact: true }).waitFor();
+    await page.getByRole("button", { name: "保存模板", exact: true }).click();
+    await page.getByRole("button", { name: "生成本次报表" }).click();
+    await page.getByRole("table", { name: "本次报表" }).locator('[data-address="D6"]').getByText("17", { exact: true }).waitFor();
+    await page.getByRole("button", { name: "移除筛选项 2" }).click();
+    await page.getByRole("button", { name: "移除筛选项 1" }).click();
+    await page.getByRole("button", { name: "保存模板", exact: true }).click();
     await page.getByLabel("任务编码（可选）").fill("T-002");
     await firstBinding.getByText("取值：17", { exact: true }).waitFor();
     assert.equal(await firstBinding.getByRole("button").textContent(), templateText);
