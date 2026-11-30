@@ -17,7 +17,14 @@
     "build:prod": "cross-env ENV_YQSL=prod webpack --config webpack.prod.config.js",
     "typecheck": "tsc --noEmit",
     "ai:setup": "pangu-ai-workflow",
-    "ai:update": "pangu-ai-workflow --update"
+    "ai:update": "pangu-ai-workflow --update",
+    "check:docs": "node scripts/check-docs.cjs",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "lint": "eslint src --ext .js,.jsx,.ts,.tsx",
+    "lint:staged": "node scripts/check-lint.cjs",
+    "commitlint": "commitlint",
+    "hooks:install": "husky install"
   },
   "resolutions": {
     "@types/minimatch": "5.1.2"
@@ -48,6 +55,16 @@
     "react-router-dom": "5.3.4",
     "typescript": "5.7.3",
     "unplugin-auto-import": "^0.15.1",
-    "vite": "6.4.3"
+    "vite": "6.4.3",
+    "prettier": "^3.2.5",
+    "eslint": "^8.57.0",
+    "@typescript-eslint/parser": "^5.62.0",
+    "@typescript-eslint/eslint-plugin": "^5.62.0",
+    "eslint-plugin-react": "^7.34.1",
+    "eslint-plugin-react-hooks": "^4.6.2",
+    "eslint-config-prettier": "^9.1.0",
+    "@commitlint/cli": "17.8.1",
+    "@commitlint/config-conventional": "17.8.1",
+    "husky": "^8.0.3"
   }
 }
