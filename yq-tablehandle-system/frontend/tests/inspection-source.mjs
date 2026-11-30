@@ -61,11 +61,13 @@ test("巡检导入一次，按计划日期查数；空日期不冒用历史数�
     await page.getByRole("button", { name: "对照原件" }).click();
     await page.getByRole("button", { name: "编辑 D6", exact: true }).click();
     await page.getByLabel("单元格文字").waitFor();
+    const selectedText = await page.getByLabel("单元格文字").inputValue();
     assert.equal(await page.getByRole("combobox", { name: /绑定来源字段/ }).count(), 0);
     await page.getByRole("button", { name: "取消", exact: true }).click();
     await page.getByRole("button", { name: "绑定变量", exact: true }).click();
     await page.getByRole("button", { name: "编辑 D6", exact: true }).click();
     assert.equal(await page.getByLabel("单元格文字").count(), 0);
+    await page.getByText(`当前模板字段：${selectedText || "空白单元格"}（D6）`, { exact: true }).waitFor();
     await page.getByText(/当前工作表还没有已确认的绑定/).waitFor();
     const binding = page.getByRole("combobox", { name: /绑定来源字段/ });
     await binding.fill("不存在的字段");

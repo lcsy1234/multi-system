@@ -115,6 +115,19 @@ export type SheetView = {
   rows: { height: number; cells: ViewCell[] }[];
 };
 
+export function templateFieldName(sheet: SheetView, address: string, text: string, edits?: Record<string, string>) {
+  const caption = text.replace(/\{[^{}]+\}/g, "").trim().replace(/[：:]$/, "").trim();
+  if (caption) return caption;
+  if (!text.trim()) return "空白单元格";
+  const { row, col } = coords(address);
+  const above = sheet.rows[row - 2]?.cells.find(cell => {
+    const start = coords(cell.address).col;
+    return col >= start && col < start + (cell.colSpan ?? 1);
+  });
+  const heading = above && (edits?.[above.address] ?? above.text).trim();
+  return heading && !heading.includes("{") ? `${heading} ${text.trim()}` : text.trim();
+}
+
 function sheetView(
   name: string,
   xml: Document,

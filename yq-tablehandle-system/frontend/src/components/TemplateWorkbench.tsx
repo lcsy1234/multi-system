@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { Select } from "antd";
-import { openSheets, type SheetView } from "./templateSheet";
+import { openSheets, templateFieldName, type SheetView } from "./templateSheet";
 import {
   listDrafts,
   readDraft,
@@ -341,9 +341,10 @@ export default function TemplateWorkbench() {
             )}
             {edit && showBindings && (
               <div>
+                <strong>当前模板字段：{templateFieldName(view, edit.address, edit.text, draft.edits[view.name])}（{edit.address}）</strong>
                 {selection ? (
                   <>
-                    <label htmlFor="binding-source-field">{edit.address} · 绑定来源字段</label>
+                    <label htmlFor="binding-source-field">绑定来源字段</label>
                     <Select
                       key={`${view.name}:${edit.address}`}
                       id="binding-source-field"
