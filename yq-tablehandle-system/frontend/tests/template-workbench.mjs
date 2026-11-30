@@ -18,6 +18,13 @@ test("班长校对真实查核表、保存重开，原件保持不变", async ()
     await original.getByText("计量器具查核表", { exact: true }).waitFor();
     assert.equal((await original.locator('[colspan="6"]').count()) > 0, true);
     await original.getByText("品保经理：", { exact: true }).waitFor();
+    const uploadHeading = page.getByRole("heading", { name: /上传 Excel 模板/ });
+    assert.equal(await uploadHeading.count(), 0);
+    await page.getByRole("menuitem", { name: "工厂生产日报" }).click();
+    await uploadHeading.waitFor();
+    assert.equal(await draft.count(), 0);
+    await page.goBack();
+    await draft.waitFor();
     const viewport = draft.locator("..");
     const comparedWidth = (await viewport.boundingBox()).width;
     assert.ok(comparedWidth > 700);
