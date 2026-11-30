@@ -75,35 +75,6 @@ export async function currentSource(): Promise<SourceMeta | undefined> {
   }
 }
 
-export async function inspectDate(
-  id: string,
-  date: string,
-  code = "",
-): Promise<{ rows: InspectionRecord[]; count: number }> {
-  const db = await inspectionDB();
-  try {
-    return await new Promise((resolve, reject) => {
-      const tx = db.transaction("records"),
-        index = tx.objectStore("records").index("planned");
-      if (code) {
-        const record = tx.objectStore("records").get([id, code]);
-        tx.oncomplete = () => {
-          const rows = record.result?.date === date ? [record.result] : [];
-          resolve({ rows, count: rows.length });
-        };
-        tx.onabort = () => reject(tx.error);
-        return;
-      }
-      const rows = index.getAll([id, date], 20),
-        count = index.count([id, date]);
-      tx.oncomplete = () => resolve({ rows: rows.result, count: count.result });
-      tx.onabort = () => reject(tx.error);
-    });
-  } finally {
-    db.close();
-  }
-}
-
 export type FilterChoice = { value: string; label: string };
 
 export async function readFilterChoices(source: SourceMeta, keys: string[], signal: AbortSignal): Promise<Record<string, FilterChoice[]>> {
@@ -120,7 +91,7 @@ export async function readFilterChoices(source: SourceMeta, keys: string[], sign
       await committed(tx);
       const rows: InspectionRecord[] = page.result;
       for (const row of rows) for (const column of columns) {
-        const value = row.values[column.index];
+        const value = column.key === "plan_start_time" ? row.date : row.values[column.index];
         if (!value) continue;
         if (!column.entries.has(value)) column.entries.set(value, new Set());
         const paired = row.values[column.pair];
@@ -133,33 +104,61 @@ export async function readFilterChoices(source: SourceMeta, keys: string[], sign
   } finally { db.close(); }
 }
 
-export async function inspectFilteredDate(source: SourceMeta, date: string, code: string, keys: string[], values: Record<string, string>, signal: AbortSignal) {
+export type InspectionPeriod = "不限" | "当天" | "本周" | "本月" | "本年";
+
+function periodBounds(period: InspectionPeriod) {
+  if (period === "不限") return;
+  const today = new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Shanghai" }).format(new Date());
+  const start = new Date(`${today}T00:00:00Z`);
+  const end = new Date(start);
+  if (period === "本周") {
+    start.setUTCDate(start.getUTCDate() - (start.getUTCDay() + 6) % 7);
+    end.setTime(start.getTime());
+    end.setUTCDate(start.getUTCDate() + 7);
+  } else if (period === "本月") {
+    start.setUTCDate(1);
+    end.setUTCMonth(end.getUTCMonth() + 1, 1);
+  } else if (period === "本年") {
+    start.setUTCMonth(0, 1);
+    end.setUTCFullYear(end.getUTCFullYear() + 1, 0, 1);
+  } else end.setUTCDate(end.getUTCDate() + 1);
+  return [start, end].map(day => day.toISOString().slice(0, 10));
+}
+
+export async function inspectRecords(source: SourceMeta, period: InspectionPeriod, keys: string[], values: Record<string, string>, signal: AbortSignal) {
   const db = await inspectionDB();
   try {
     if (signal.aborted) throw new Error("查询已取消");
-    const tx = db.transaction("records");
-    const abort = () => tx.abort();
-    signal.addEventListener("abort", abort);
-    try {
-      const done = committed(tx);
-      const columns = keys.map(key => ({ key, index: source.fields.findIndex(field => field.key === key) }));
-      const rows: InspectionRecord[] = [];
-      let count = 0;
-      const request = tx.objectStore("records").index("planned").openCursor([source.id, date]);
-      request.onsuccess = () => {
-        const cursor = request.result;
-        if (!cursor) return;
-        const record: InspectionRecord = cursor.value;
-        let matches = !code || record.code === code;
-        for (const column of columns) {
-          const value = record.values[column.index];
-          if (values[column.key] && values[column.key] !== value) matches = false;
+    const columns = keys.filter(key => values[key]).map(key => ({ key, index: source.fields.findIndex(field => field.key === key) }));
+    const bounds = periodBounds(period);
+    if (!columns.length) {
+      const tx = db.transaction("records");
+      const store = tx.objectStore("records");
+      const reader = bounds ? store.index("planned") : store;
+      const range = bounds ? IDBKeyRange.bound([source.id, bounds[0]], [source.id, bounds[1]], false, true) : sourceRange(source.id);
+      const sample = reader.getAll(range, 20);
+      const total = reader.count(range);
+      await committed(tx);
+      return { rows: sample.result as InspectionRecord[], count: total.result };
+    }
+    const rows: InspectionRecord[] = [];
+    let count = 0;
+    let range = sourceRange(source.id);
+    while (!signal.aborted) {
+      const tx = db.transaction("records");
+      const page = tx.objectStore("records").getAll(range, 256);
+      await committed(tx);
+      const batch: InspectionRecord[] = page.result;
+      for (const record of batch) {
+        if (bounds && (record.date < bounds[0] || record.date >= bounds[1])) continue;
+        if (columns.every(({ key, index }) => values[key] === (key === "plan_start_time" ? record.date : record.values[index]))) {
+          count++;
+          if (rows.length < 20) rows.push(record);
         }
-        if (matches && ++count <= 20) rows.push(record);
-        cursor.continue();
-      };
-      await done;
-      return { rows, count };
-    } finally { signal.removeEventListener("abort", abort); }
+      }
+      if (batch.length < 256) return { rows, count };
+      range = IDBKeyRange.bound([source.id, batch[batch.length - 1].code], [source.id, []], true);
+    }
+    throw new Error("查询已取消");
   } finally { db.close(); }
 }

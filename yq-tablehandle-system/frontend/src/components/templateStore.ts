@@ -1,10 +1,11 @@
+export type CellBinding = string | { formula: string };
 export type TemplateDraft = {
   id: string;
   name: string;
   original: Blob;
   updated: number;
   edits: Record<string, Record<string, string>>;
-  bindings?: Record<string, Record<string, string>>;
+  bindings?: Record<string, Record<string, CellBinding>>;
   filterFields?: string[];
 };
 

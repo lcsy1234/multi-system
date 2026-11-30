@@ -4,7 +4,7 @@ import { chromium } from "playwright-core";
 import { zipSync, strToU8 } from "fflate";
 import { fileURLToPath } from "node:url";
 
-test("巡检导入一次，按计划日期查数；空日期不冒用历史数据", async () => {
+test("巡检导入一次，默认跨日期查数；仅应用手动添加的筛选项", async () => {
   const browser = await chromium.launch({ channel: "chrome" });
   try {
     const page = await browser.newPage();
@@ -17,9 +17,10 @@ test("巡检导入一次，按计划日期查数；空日期不冒用历史数�
         "task_name (巡检项目)",
         "exec_value (实测值)",
         "is_on_time (是否按时)",
+        "cycle_value (周期数值)", "cycle_unit_name (周期单位名称)",
       ],
-      ["T-001", "2025-11-02 08:00:00", "压力检查", "0", "1"],
-      ["T-002", "2025-11-02 09:00:00", "压力检查", "17", "0"],
+      ["T-001", "2025-11-02 08:00:00", "压力检查", "0", "1", "2", "小时"],
+      ["T-002", "2025-11-03 09:00:00", "压力检查", "17", "0", "3", "天"],
     ];
     const data = rows
       .map(
@@ -44,10 +45,15 @@ test("巡检导入一次，按计划日期查数；空日期不冒用历史数�
     await page.getByText("已导入 2 条巡检记录", { exact: true }).waitFor();
     await page.reload();
     await page.getByText("已导入 2 条巡检记录", { exact: true }).waitFor();
-    await page
-      .getByText("当前导出文件没有该日期的数据", { exact: true })
-      .waitFor();
-    await page.getByLabel("巡检计划日期").fill("2025-11-02");
+    assert.equal(await page.getByLabel("巡检计划日期").count(), 0);
+    assert.equal(await page.getByLabel("任务编码（可选）").count(), 0);
+    const period = page.getByLabel("巡检计划时间范围");
+    assert.equal(await period.inputValue(), "不限");
+    await page.clock.setFixedTime(new Date("2025-11-02T17:00:00Z"));
+    for (const [option, total] of [["当天", 1], ["本周", 1], ["本月", 2], ["本年", 2], ["不限", 2]]) {
+      await period.selectOption(option);
+      await page.getByText(new RegExp(`^命中 ${total} 条`)).waitFor();
+    }
     await page.getByText("压力检查", { exact: true }).first().waitFor();
     assert.match(
       await page.getByRole("table", { name: "巡检字段对照" }).innerText(),
@@ -93,8 +99,6 @@ test("巡检导入一次，按计划日期查数；空日期不冒用历史数�
     await page.getByRole("button", { name: "添加筛选项" }).click();
     await page.getByRole("button", { name: "添加筛选项" }).click();
     assert.deepEqual(await page.getByLabel("筛选字段 1").inputValue(), "exec_value");
-    await page.getByLabel("巡检计划日期").fill("2025-11-03");
-    await page.getByText("当前导出文件没有该日期的数据", { exact: true }).waitFor();
     const filterValue = page.getByRole("combobox", { name: "筛选值 1" });
     await filterValue.click();
     const option = page.locator('.ant-select-item-option[title="17"]');
@@ -102,9 +106,10 @@ test("巡检导入一次，按计划日期查数；空日期不冒用历史数�
     await filterValue.fill("7");
     await option.click();
     assert.equal(await filterValue.inputValue(), "17");
-    await page.getByLabel("巡检计划日期").fill("2025-11-02");
     await page.getByLabel("筛选值 2").fill("1");
     await page.getByText("未找到记录，请核对筛选条件。").waitFor();
+    await page.getByText("模板或筛选项有未保存的修改，请先点「保存模板」。").waitFor();
+    assert.equal(await page.getByRole("button", { name: "生成本次报表" }).isDisabled(), true);
     await page.getByLabel("筛选值 2").fill("0");
     await firstBinding.getByText("取值：17", { exact: true }).waitFor();
     await page.getByRole("button", { name: "保存模板", exact: true }).click();
@@ -112,8 +117,13 @@ test("巡检导入一次，按计划日期查数；空日期不冒用历史数�
     await page.getByRole("table", { name: "本次报表" }).locator('[data-address="D6"]').getByText("17", { exact: true }).waitFor();
     await page.getByRole("button", { name: "移除筛选项 2" }).click();
     await page.getByRole("button", { name: "移除筛选项 1" }).click();
+    await page.getByRole("button", { name: "添加筛选项" }).click();
+    await page.getByLabel("筛选字段 1").selectOption("plan_start_time");
+    await page.getByLabel("筛选值 1").fill("2025-11-03");
+    await firstBinding.getByText("取值：17", { exact: true }).waitFor();
+    await page.getByLabel("筛选字段 1").selectOption("task_code");
     await page.getByRole("button", { name: "保存模板", exact: true }).click();
-    await page.getByLabel("任务编码（可选）").fill("T-002");
+    await page.getByLabel("筛选值 1").fill("T-002");
     await firstBinding.getByText("取值：17", { exact: true }).waitFor();
     assert.equal(await firstBinding.getByRole("button").textContent(), templateText);
     await preview.locator('[data-address="D7"]').getByText("取值：0", { exact: true }).waitFor();
@@ -128,7 +138,7 @@ test("巡检导入一次，按计划日期查数；空日期不冒用历史数�
       await report.locator('[data-address="D7"]').textContent(),
       "0",
     );
-    await page.getByLabel("任务编码（可选）").fill("T-001");
+    await page.getByLabel("筛选值 1").fill("T-001");
     await page.getByText("命中 1 条。", { exact: true }).waitFor();
     await page
       .getByRole("table", { name: "模板草稿" })
@@ -143,8 +153,8 @@ test("巡检导入一次，按计划日期查数；空日期不冒用历史数�
       await report.locator('[data-address="D6"]').textContent(),
       "0",
     );
-    await page.getByLabel("任务编码（可选）").fill("T-not-in-file");
-    await page.getByText("没有同时匹配日期和任务编码的记录").waitFor();
+    await page.getByLabel("筛选值 1").fill("T-not-in-file");
+    await page.getByText("未找到记录，请核对筛选条件。").waitFor();
     await page.getByRole("button", { name: "生成本次报表" }).click();
     await page.getByText(/未找到记录，请核对：.*D6/).waitFor();
     assert.equal(await report.locator('[data-address="D6"]').textContent(), "");
@@ -163,8 +173,33 @@ test("巡检导入一次，按计划日期查数；空日期不冒用历史数�
       ),
     });
     await page.getByRole("alert").filter({ hasText: "日期无效" }).waitFor();
-    await page.getByLabel("任务编码（可选）").fill("T-001");
+    await page.getByLabel("筛选值 1").fill("T-001");
     await page.getByText("命中 1 条。", { exact: true }).waitFor();
+    await page.getByRole("button", { name: "绑定变量", exact: true }).click();
+    await page.getByRole("button", { name: "编辑 D6", exact: true }).click();
+    await binding.fill("使用公式");
+    await binding.press("Enter");
+    const expression = page.getByLabel("公式表达式");
+    await expression.fill("[cycle_value][cycle_unit_name]");
+    await page.getByText(/两个字段之间缺少运算符/).waitFor();
+    await page.getByRole("button", { name: /使用执行周期公式/ }).click();
+    await page.getByText("试算结果：2小时", { exact: true }).waitFor();
+    await page.getByRole("button", { name: "确认字段绑定" }).click();
+    await page.getByRole("button", { name: "编辑 D6", exact: true }).click();
+    assert.equal(await expression.inputValue(), "[cycle_value] & [cycle_unit_name]");
+    await expression.fill("[unknown] + 1");
+    assert.equal(await page.getByRole("button", { name: "确认字段绑定" }).isDisabled(), true);
+    await expression.fill("[is_on_time] / [exec_value]");
+    await page.getByText("除数不能为零", { exact: true }).waitFor();
+    await expression.fill('([exec_value] + [is_on_time]) * 3 & "小时"');
+    await page.getByText("试算结果：3小时", { exact: true }).waitFor();
+    await page.getByRole("button", { name: "确认字段绑定" }).click();
+    await page.getByRole("button", { name: "保存模板", exact: true }).click();
+    await page.getByText("已保存到本浏览器", { exact: true }).waitFor();
+    await page.reload();
+    await page.getByLabel("筛选值 1").fill("T-002");
+    await page.getByRole("button", { name: "生成本次报表" }).click();
+    await report.locator('[data-address="D6"]').getByText("51小时", { exact: true }).waitFor();
   } finally {
     await browser.close();
   }
