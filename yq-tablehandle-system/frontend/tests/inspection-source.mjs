@@ -183,7 +183,23 @@ test("巡检导入一次，默认跨日期查数；仅应用手动添加的筛�
       "0",
     );
     assert.equal(await firstBinding.textContent(), templateText);
-    await page.getByRole("region", {name:"生成的完整报表"}).getByRole("link", {name:"下载完整 Excel"}).waitFor();
+    const exportReport = page.getByRole("button", { name: "下载完整 Excel" });
+    const editReportCell = report.getByRole("button", { name: "编辑报表 D6", exact: true });
+    await editReportCell.click();
+    await page.getByLabel("报表 D6 的值").fill("取消的值");
+    await report.getByRole("button", {name:"取消修改"}).click();
+    assert.equal(await editReportCell.textContent(), "0");
+    await editReportCell.click();
+    await page.getByLabel("报表 D6 的值").fill("人工核对值");
+    assert.equal(await exportReport.isDisabled(), true);
+    await report.getByRole("button", {name:"确认修改"}).click();
+    assert.equal(await editReportCell.textContent(), "人工核对值");
+    assert.equal(await firstBinding.textContent(), templateText);
+    const editedDownload = page.waitForEvent("download");
+    await exportReport.click();
+    const editedParts = unzipSync(await readFile(await (await editedDownload).path()));
+    assert.match(strFromU8(editedParts["xl/worksheets/sheet1.xml"]), /人工核对值/);
+    assert.deepEqual(editedParts["xl/styles.xml"], original["xl/styles.xml"]);
     await page.getByLabel("筛选值 1").fill("T-not-in-file");
     await page.getByText("未找到记录，请核对筛选条件。").waitFor();
     assert.equal(await page.getByRole("button", { name: "生成本次报表" }).isDisabled(), true);

@@ -1,4 +1,4 @@
-import { useContext, useEffect, useMemo, useRef, useState } from "react";
+import { useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { RequestContext } from "../service";
 import { displayValue, executionField, sourceDay } from "./inspectionStore";
 import { FETCH_URLS } from "../config.url.tablehandle";
@@ -19,12 +19,16 @@ function Sheet({
   edits,
   annotations,
   onEdit,
+  renderEditor,
+  canEdit,
   label = onEdit ? "模板草稿" : "原件",
 }: {
   view: SheetView;
   edits?: Record<string, string>;
   annotations?: Record<string, { key: string; label?: string; value?: string }>;
   onEdit?: (address: string, text: string) => void;
+  renderEditor?: (address: string) => ReactNode;
+  canEdit?: (address: string, originalText: string) => boolean;
   label?: string;
 }) {
   return (
@@ -50,11 +54,13 @@ function Sheet({
                 {row.cells.map((cell) => {
                   const text = edits?.[cell.address] ?? cell.text;
                   const note = annotations?.[cell.address];
+                  const editable = onEdit && !cell.formula && (!canEdit || canEdit(cell.address, cell.text));
+                  const editor = renderEditor?.(cell.address);
                   return (
                     <td
                       key={cell.address}
                       data-address={cell.address}
-                      onClick={onEdit && !cell.formula ? () => onEdit(cell.address, text) : undefined}
+                      onClick={editable && !editor ? () => onEdit(cell.address, text) : undefined}
                       style={{
                         whiteSpace: "pre-wrap",
                         overflowWrap: "anywhere",
@@ -64,10 +70,10 @@ function Sheet({
                       rowSpan={cell.rowSpan}
                       colSpan={cell.colSpan}
                     >
-                      {onEdit && !cell.formula ? (
+                      {editor || (editable ? (
                         <button
                           type="button"
-                          aria-label={label === "原件" ? `编辑对应草稿 ${cell.address}` : `编辑 ${cell.address}`}
+                          aria-label={label === "本次报表" ? `编辑报表 ${cell.address}` : label === "原件" ? `编辑对应草稿 ${cell.address}` : `编辑 ${cell.address}`}
                           style={{
                             font: "inherit",
                             color: "inherit",
@@ -84,7 +90,7 @@ function Sheet({
                         </button>
                       ) : (
                         text
-                      )}
+                      ))}
                       {note && <div className="cell-binding">
                         <strong>已绑定{note.label && ` · ${note.label}`}</strong>
                         <code>{note.key}</code>
@@ -100,6 +106,49 @@ function Sheet({
       </div>
     </div>
   );
+}
+
+type GeneratedReport = {
+  url: string; name: string; date: string; code: string; original: Blob;
+  values: Record<string, Record<string, string>>; sheets: SheetView[]; missing: string[];
+  writable: Record<string, Set<string>>;
+};
+
+function ReportEditor({ report, initialIndex }: { report: GeneratedReport; initialIndex: number }) {
+  const [index, setIndex] = useState(initialIndex);
+  const [changes, setChanges] = useState<Record<string, Record<string, string>>>({});
+  const [edit, setEdit] = useState<{ address: string; text: string }>();
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+  const sheet = report.sheets[index];
+  const values = { ...report.values[sheet.name], ...changes[sheet.name] };
+  const missing = report.missing.filter(item => !Object.entries(changes).some(([name, cells]) => Object.entries(cells).some(([address, value]) => value.trim() && (item === `${name} ${address}` || item.startsWith(`${name} ${address}（`)))));
+  async function download() {
+    setSaving(true); setError("");
+    try {
+      const all = Object.fromEntries(report.sheets.map(({name}) => [name, {...report.values[name], ...changes[name]}]));
+      const url = URL.createObjectURL(await exportWorkbook(report.original, report.sheets, all));
+      const link = document.createElement("a"); link.href = url; link.download = report.name; link.click();
+      window.setTimeout(() => URL.revokeObjectURL(url), 30000);
+    } catch (reason) { setError(reason instanceof Error ? reason.message : "下载失败，请重试"); }
+    finally { setSaving(false); }
+  }
+  return <>
+    <p>巡检执行日期：{report.date || "—"}　任务编码：{report.code}</p>
+    <label>报表工作表 <select disabled={!!edit} value={index} onChange={event => setIndex(Number(event.target.value))}>
+      {report.sheets.map((item, pos) => <option key={item.name} value={pos}>{item.name}</option>)}
+    </select></label>
+    <p>点击数据格可修改或补填。确认后请下载留存；修改不会写回模板或巡检记录。</p>
+    <button type="button" disabled={!!edit || saving} onClick={download}>{saving ? "正在导出…" : "下载完整 Excel"}</button>
+    {error && <p role="alert">{error}</p>}
+    <Sheet label="本次报表" view={sheet} edits={values} canEdit={(address, text) => (!edit || edit.address === address) && (!text.trim() || report.writable[sheet.name].has(address))}
+      onEdit={(address, text) => setEdit({address, text})} renderEditor={address => edit?.address === address && edit && <div>
+        <textarea autoFocus aria-label={`报表 ${address} 的值`} value={edit.text} onChange={event => setEdit({...edit, text: event.target.value})} />
+        <button type="button" onClick={() => { setChanges({...changes, [sheet.name]: {...changes[sheet.name], [address]: edit.text}}); setEdit(undefined); }}>确认修改</button>
+        <button type="button" onClick={() => setEdit(undefined)}>取消修改</button>
+      </div>} />
+    {!!missing.length && <p role="status">以下字段未匹配或没有值，已留空：{missing.join("、")}</p>}
+  </>;
 }
 
 export default function TemplateWorkbench() {
@@ -118,15 +167,7 @@ export default function TemplateWorkbench() {
   const [previewMode, setPreviewMode] = useState<"draft" | "compare" | "bindings">("draft");
   const compare = previewMode === "compare";
   const showBindings = previewMode === "bindings";
-  const [report, setReport] = useState<{
-    url: string;
-    name: string;
-    date: string;
-    code: string;
-    values: Record<string, Record<string, string>>;
-    sheets: SheetView[];
-    missing: string[];
-  }>();
+  const [report, setReport] = useState<GeneratedReport>();
   useEffect(() => () => { if (report) URL.revokeObjectURL(report.url); }, [report]);
   const [reportIndex, setReportIndex] = useState(0);
   const [library, setLibrary] = useState<{ id: string; name: string }[]>([]);
@@ -281,7 +322,8 @@ export default function TemplateWorkbench() {
     const blob = await exportWorkbook(draft.original, sheets, values);
     const url = URL.createObjectURL(blob);
     const name = `${draft.name.replace(/\.xlsx$/i, "")}-${selection.row.code}.xlsx`;
-    setReport({ name, date: sourceDay(selection.row.values[selection.meta.fields.findIndex(field => field.key === executionField)]), code: selection.row.code, sheets, values, missing, url });
+    const writable = Object.fromEntries(sheets.map(sheet => [sheet.name, new Set([...(targets.get(sheet.name)?.values() ?? []), ...slots.filter(slot => slot.sheet === sheet.name).map(slot => slot.address)])]));
+    setReport({ name, date: sourceDay(selection.row.values[selection.meta.fields.findIndex(field => field.key === executionField)]), code: selection.row.code, sheets, values, missing, url, writable, original: draft.original });
     setReportIndex(index);
     const link = document.createElement("a"); link.href = url; link.download = name; link.click();
   }
@@ -530,31 +572,7 @@ export default function TemplateWorkbench() {
       {report && (
         <section ref={resultPanel} aria-label="生成的完整报表">
           <h3>本次报表 · {report.name}</h3>
-          <a href={report.url} download={report.name}>下载完整 Excel</a>
-          <p>
-            巡检执行日期：{report.date || "—"}　任务编码：{report.code || "无匹配记录"}
-          </p>
-          <label>
-            报表工作表{" "}
-            <select
-              value={reportIndex}
-              onChange={(event) => setReportIndex(Number(event.target.value))}
-            >
-              {report.sheets.map((sheet, pos) => (
-                <option key={sheet.name} value={pos}>
-                  {sheet.name}
-                </option>
-              ))}
-            </select>
-          </label>
-          <Sheet
-            label="本次报表"
-            view={report.sheets[reportIndex]}
-            edits={report.values[report.sheets[reportIndex].name]}
-          />
-          {!!report.missing.length && (
-            <p role="status">以下字段未匹配或没有值，已留空：{report.missing.join("、")}</p>
-          )}
+          <ReportEditor key={report.url} report={report} initialIndex={reportIndex} />
         </section>
       )}
     </section>
