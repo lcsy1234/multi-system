@@ -9,9 +9,11 @@ const previewRequest: JsonRequest = async (url, data) => {
     headers: data === undefined || form ? undefined : { 'Content-Type': 'application/json' },
     body: form ? data : JSON.stringify(data),
   });
-  const payload = await response.json();
-  if (!response.ok) throw Error(payload.error || '请求失败');
-  return payload;
+  if (!response.ok) {
+    const payload = await response.json().catch(() => null);
+    throw Error(payload?.error || `接口请求失败（HTTP ${response.status}）`);
+  }
+  return response.json();
 };
 
 export const RequestContext = createContext<JsonRequest>(previewRequest);

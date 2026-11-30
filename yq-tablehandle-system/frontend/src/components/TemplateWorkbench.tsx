@@ -131,7 +131,11 @@ export default function TemplateWorkbench() {
   const [reportIndex, setReportIndex] = useState(0);
   const [library, setLibrary] = useState<{ id: string; name: string }[]>([]);
   const [draft, setDraft] = useState<TemplateDraft>();
-  useEffect(() => { setReport(undefined); }, [selection, draft]);
+  const [generating, setGenerating] = useState(false);
+  const [reportError, setReportError] = useState("");
+  const resultPanel = useRef<HTMLElement>(null);
+  useEffect(() => { setReport(undefined); setReportError(""); }, [selection, draft]);
+  useEffect(() => { if (report) resultPanel.current?.scrollIntoView({ block: "start" }); }, [report]);
   const [sheets, setSheets] = useState<SheetView[]>([]);
   const [index, setIndex] = useState(0),
     [busy, setBusy] = useState(true),
@@ -263,7 +267,7 @@ export default function TemplateWorkbench() {
     setReportIndex(index);
     const link = document.createElement("a"); link.href = url; link.download = name; link.click();
   }
-  const generationBlocker = busy ? "正在读取或保存模板，请稍等。"
+  const generationBlocker = generating ? "正在生成完整 Excel…" : busy ? "正在读取或保存模板，请稍等。"
     : edit ? "请先确认或取消当前单元格的编辑。"
     : dirty ? "模板或筛选项有未保存的修改，请先点「保存模板」。"
     : !slots.length && !Object.values(draft?.bindings ?? {}).some(fields => Object.keys(fields).length) ? "请添加模板变量或至少绑定一个模板字段并保存。"
@@ -276,7 +280,7 @@ export default function TemplateWorkbench() {
         上传空白 XLSX
         表样，对照原件校对草稿文字。此版本的模板仅保存在当前浏览器。
       </p>
-      <fieldset disabled={busy} style={{ border: 0, padding: 0, minWidth: 0 }}>
+      <fieldset disabled={busy || generating} style={{ border: 0, padding: 0, minWidth: 0 }}>
         <label>
           导入 XLSX 原件{" "}
           <input
@@ -366,9 +370,7 @@ export default function TemplateWorkbench() {
                 view={view}
                 label="模板草稿"
                 annotations={annotations}
-                edits={
-                  previewMode === "draft" && selection?.row ? filled(view).values : draft.edits[view.name]
-                }
+                edits={draft.edits[view.name]}
                 onEdit={previewMode === "draft" ? undefined : selectCell}
               />
               {compare && <Sheet view={view} label="原件" onEdit={selectCell} />}
@@ -481,7 +483,7 @@ export default function TemplateWorkbench() {
         )}
       </fieldset>
       <p role="status">{busy ? "正在读取或保存模板…" : notice}</p>
-      <fieldset disabled={busy} style={{ border: 0, padding: 0, minWidth: 0 }}><InspectionSource onSelection={setSelection} boundKeys={boundKeys} filterFields={filterFields} templateId={draft?.id}
+      <fieldset disabled={busy || generating} style={{ border: 0, padding: 0, minWidth: 0 }}><InspectionSource onSelection={setSelection} boundKeys={boundKeys} filterFields={filterFields} templateId={draft?.id}
         onFiltersChange={filterFields => {
           if (!draft) return;
           setDraft({ ...draft, filterFields });
@@ -493,15 +495,22 @@ export default function TemplateWorkbench() {
         <button
           disabled={!!generationBlocker}
           aria-describedby="generation-hint"
-          onClick={() => void run(generate)}
+          onClick={async () => {
+            setGenerating(true);
+            setReportError("");
+            try { await generate(); }
+            catch (error) { setReportError(error instanceof Error ? error.message : "请重试"); }
+            finally { setGenerating(false); }
+          }}
         >
           生成本次报表
         </button>
         <p id="generation-hint" role="status">{generationBlocker || (slots.length ? "AI 将根据模板变量、标题和来源字段名匹配，不发送巡检记录。生成后下载完整 Excel。" : "使用已保存的绑定回填原模板，生成后下载完整 Excel。")}</p>
+        {reportError && <p role="alert">本次报表生成失败：{reportError}</p>}
         </div>
       )}
       {report && (
-        <section>
+        <section ref={resultPanel} aria-label="生成的完整报表">
           <h3>本次报表 · {report.name}</h3>
           <a href={report.url} download={report.name}>下载完整 Excel</a>
           <p>

@@ -11,11 +11,14 @@ import (
 func TestInspectionMappingAPI(t *testing.T) {
 	rpc := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]any{"id": "mock", "model": "test-model", "object": "chat.completion", "choices": []any{map[string]any{"message": map[string]string{"role": "assistant", "content": `{"mapping":{"0":"task_code","1":"invented","2":"task_code"}}`}, "finish_reason": "stop"}}})
+		if r.Header.Get("Authorization") != "Bearer test-key" || r.URL.Path != "/rpc" {
+			t.Error("unexpected shrimp request")
+		}
+		_ = json.NewEncoder(w).Encode(map[string]string{"content": `{"converted":{"mapping":{"0":"task_code","1":"invented","2":"task_code"}}}`})
 	}))
 	defer rpc.Close()
-	t.Setenv("DEEPSEEK_BASE_URL", rpc.URL)
-	t.Setenv("DEEPSEEK_API_KEY", "test-key")
+	t.Setenv("XIAOXIAMI_RPC_URL", rpc.URL+"/rpc")
+	t.Setenv("XIAOXIAMI_TOKEN", "test-key")
 	response := httptest.NewRecorder()
 	testServer(t).ServeHTTP(response, httptest.NewRequest("POST", "/api/inspection-mapping", strings.NewReader(`{"slots":{"0":"任务","1":"未知"},"fields":[{"key":"task_code","label":"编码"}]}`)))
 	if response.Code != 200 || strings.TrimSpace(response.Body.String()) != `{"0":"task_code"}` {

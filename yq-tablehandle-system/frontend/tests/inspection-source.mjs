@@ -166,10 +166,7 @@ test("巡检导入一次，默认跨日期查数；仅应用手动添加的筛�
     );
     await page.getByLabel("筛选值 1").fill("T-001");
     await page.getByText("命中 1 条。", { exact: true }).waitFor();
-    await page
-      .getByRole("table", { name: "模板草稿" })
-      .getByText("0", { exact: true })
-      .waitFor();
+    assert.equal(await firstBinding.textContent(), templateText);
     await page.getByRole("button", { name: "生成本次报表" }).click();
     await report
       .locator('[data-address="D7"]')
@@ -179,6 +176,8 @@ test("巡检导入一次，默认跨日期查数；仅应用手动添加的筛�
       await report.locator('[data-address="D6"]').textContent(),
       "0",
     );
+    assert.equal(await firstBinding.textContent(), templateText);
+    await page.getByRole("region", {name:"生成的完整报表"}).getByRole("link", {name:"下载完整 Excel"}).waitFor();
     await page.getByLabel("筛选值 1").fill("T-not-in-file");
     await page.getByText("未找到记录，请核对筛选条件。").waitFor();
     assert.equal(await page.getByRole("button", { name: "生成本次报表" }).isDisabled(), true);
