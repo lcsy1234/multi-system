@@ -1,1 +1,40 @@
-/bin/
+# Secrets and local overrides
+.env
+.env.*
+!.env.example
+**/manifest/output/
+**/manifest/config/config.yaml
+**/hack/config.yaml
+# The repository root config is committed: it wires `make dao` to the custom
+# template and contains only local development credentials.
+!hack/config.yaml
+
+# Nacos client caches/logs and runtime output
+data/
+**/runtime/
+**/temp/
+
+
+# Build output
+bin/
+dist/
+*.exe
+*.test
+*.out
+
+# IDE / OS / local tooling
+.idea/
+.vscode/
+.DS_Store
+.claude/settings.local.json
+
+# GoFrame generated artifacts (regenerate with gf gen)
+# app/tablehandle/internal/model/do/
+
+# Workspace-local Go toolchain caches (sandbox needs writable paths)
+.gopath/
+.gocache/
+
+# 本地运行配置（含数据库口令），不提交
+app/tablehandle/manifest/config/config.yaml
+app/tablehandle/hack/config.yaml

@@ -1,0 +1,67 @@
+// Demo gRPC API.
+//
+// Generate the Go stubs from app/tablehandle with:
+//
+//	make proto
+//
+// The generated files (demo.pb.go, demo_grpc.pb.go) are committed so the
+// repository builds without protoc installed.
+syntax = "proto3";
+
+package template.v1;
+
+import "google/protobuf/timestamp.proto";
+
+option go_package = "multi-system/yq-tablehandle-system/backend/app/tablehandle/api/demo/v1;v1";
+
+// DemoService mirrors the example HTTP endpoints. Replace it with the real
+// service contract when starting a new project.
+service DemoService {
+  rpc ListDemoItems(ListDemoItemsRequest) returns (ListDemoItemsResponse);
+  rpc CreateDemoItem(CreateDemoItemRequest) returns (CreateDemoItemResponse);
+  rpc UpdateDemoItem(UpdateDemoItemRequest) returns (UpdateDemoItemResponse);
+}
+
+message DemoItem {
+  int64 id = 1;
+  string name = 2;
+  string remark = 3;
+  google.protobuf.Timestamp created_at = 4;
+  google.protobuf.Timestamp updated_at = 5;
+}
+
+message ListDemoItemsRequest {
+  // 0 uses the server default (20); the maximum is 100.
+  int32 limit = 1;
+  string name = 2;
+  string remark = 3;
+  int64 id_from = 4;
+}
+
+message ListDemoItemsResponse {
+  repeated DemoItem items = 1;
+}
+
+message CreateDemoItemRequest {
+  string name = 1;
+  string remark = 2;
+  // 幂等键：重复提交返回同一条记录。
+  string biz_key = 3;
+}
+
+message CreateDemoItemResponse {
+  int64 id = 1;
+}
+
+message UpdateDemoItemRequest {
+  int64 id = 1;
+  string name = 2;
+  string remark = 3;
+  // 客户端持有的版本号；不匹配返回 FailedPrecondition。
+  int32 version = 4;
+}
+
+message UpdateDemoItemResponse {
+  int64 id = 1;
+  int32 version = 2;
+}

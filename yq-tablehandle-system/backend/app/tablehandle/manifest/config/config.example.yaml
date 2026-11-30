@@ -1,0 +1,176 @@
+# Complete configuration document for the Nacos config center.
+#
+# When nacos.enabled=true the Nacos adapter replaces the local file adapter,
+# so this document must contain EVERY block below. Publish it as:
+#   Data ID: gf-template.yaml     Group: DEFAULT_GROUP
+#
+# Secrets should come from environment variables or Nacos-encrypted config,
+# not from a file committed to git.
+
+app:
+  name: gf-template
+  env: local
+
+server:
+  address: ":8080"
+  readTimeout: 10s
+  writeTimeout: 30s
+
+logger:
+  level: info
+
+# --- Nacos config center (configuration only, no service discovery) ---------
+nacos:
+  enabled: false
+  servers:
+    - "127.0.0.1:8848"
+  namespace: ""
+  group: DEFAULT_GROUP
+  dataId: gf-template.yaml
+  username: ""
+  password: ""
+  timeoutMs: 5000
+  logLevel: warn
+  watch: true
+
+# --- PostgreSQL -------------------------------------------------------------
+# gdb's pgsql driver always sends sslmode=disable; put sslmode=require in
+# `extra` (it is appended later and wins) when connecting to a TLS server.
+# `sslMode` below is used only by the migration command.
+database:
+  default:
+    type: pgsql
+    host: 127.0.0.1
+    port: 5432
+    user: seed
+    pass: seed_local_only
+    name: gf_template
+    charset: utf8
+    sslMode: disable
+    extra: ""
+    maxIdle: 5
+    maxOpen: 20
+    maxLifeTime: 30m
+    maxIdleTime: 10m
+    queryTimeout: 10s
+    execTimeout: 30s
+
+# GoFrame components (cache etc.). asynq has its own block below.
+redis:
+  default:
+    address: 127.0.0.1:6379
+    db: 0
+    password: ""
+
+# --- asynq ------------------------------------------------------------------
+asynq:
+  default:
+    redis:
+      addr: "127.0.0.1:6379"
+      db: 10
+      username: ""
+      password: ""
+    maxRetry: 5 # 最大重试次数
+    taskTimeout: 30s # 任务执行超时时长，超时会自动重试
+    retention: 24h # 已完成的任务保留时长
+    monitor:
+      path: "monitor" # 监控看板路由
+      authEnabled: true # 鉴权开关，生产环境必须配置鉴权
+    servers: # 每个元素是一个独立的server，一个server可以包含一个或多个不同权重与消费并发设置的queue
+      - queues:
+          critical: 6 # 数字代表队列消费权重
+          default: 3
+          low: 1
+        concurrency: 0 # 消费者并发协程数，0=根据CPU核数自动配置并发数
+      - queues:
+          manual: 1
+        concurrency: 1 # 消费者并发协程数，配置为1而且部署一个节点场景下，就是顺序队列
+
+# --- Kafka (demo producer + consumer) --------------------------------------
+# KAFKA_BROKERS accepts a comma-separated list, e.g. "kafka-1:9092,kafka-2:9092".
+# The producer connects lazily; the consumer is started by `template worker`.
+kafka:
+  brokers:
+    - "127.0.0.1:9092"
+  clientId: gf-template
+  # Named producers, resolved with kafka.Producer("default") or
+  # kafka.Producer("order").
+  producers:
+    default:
+      topic: demo.events
+      batchTimeout: 100ms
+    # order:
+    #   topic: order.events
+  consumer:
+    enabled: true
+    topic: demo.events
+    groupId: gf-template-worker
+    # first / last: only used when the group has no committed offset.
+    startOffset: last
+    minBytes: 1
+    maxBytes: 10485760
+    maxWait: 1s
+    # Handler retries before the record is logged and its offset committed.
+    maxRetries: 3
+    retryBackoff: 1s
+
+# --- Feishu custom bots -----------------------------------------------------
+# Leave webhook empty to disable sending; tasks then log a warning and succeed.
+# Copy the webhook from the group's "Add bot -> Custom bot" page.
+feishu:
+  bots:
+    default:
+      webhook: ""
+      secret: ""
+      timeout: 5s
+    # alerts:
+    #   webhook: "https://open.feishu.cn/open-apis/bot/v2/hook/xxxxxxxx"
+    #   secret: "xxxxxxxx"
+    #   timeout: 5s
+
+# --- gRPC -------------------------------------------------------------------
+# server is used by `template grpc`; clients are external services used by
+# business code. Clients connect lazily on first call.
+grpc:
+  server:
+    address: ":9090"
+    maxRecvMsgSize: 4194304
+    maxSendMsgSize: 4194304
+    # Reflection lets grpcurl list services without local .proto files.
+    # Disable it in production if the API is not public.
+    reflection: true
+    tls:
+      enabled: false
+      certFile: ""
+      keyFile: ""
+
+  clients:
+    demo:
+      target: 127.0.0.1:9090
+      timeout: 3s
+      tls:
+        enabled: false
+        caFile: ""
+        serverName: ""
+      keepalive:
+        time: 30s
+        interval: 10s
+        permitWithoutStream: true
+      maxRecvMsgSize: 4194304
+
+# --- External HTTP services -------------------------------------------------
+http:
+  services:
+    demo:
+      baseURL: http://127.0.0.1:9000
+      timeout: 5s
+      headers:
+        X-Client: gf-template
+      auth:
+        type: "" # "", bearer or basic
+        token: ""
+        username: ""
+        password: ""
+      retry:
+        max: 2
+        backoff: 200ms

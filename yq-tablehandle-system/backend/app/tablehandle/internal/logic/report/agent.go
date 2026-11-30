@@ -338,6 +338,9 @@ func defaultQuery(j *Job) (Query, error) {
 	return best, nil
 }
 func (j *Job) run(ctx context.Context) error {
+	if token := os.Getenv("AGENTSHUB_TOKEN"); token != "" {
+		return j.runXiaomi(ctx, token)
+	}
 	ts := []tool.BaseTool{}
 	add := func(t tool.InvokableTool, e error) error {
 		if e == nil {

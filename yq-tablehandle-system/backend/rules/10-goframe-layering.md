@@ -1,7 +1,7 @@
 ---
 paths:
-  - "app/template/api/**/*.go"
-  - "app/template/internal/**/*.go"
+  - "app/tablehandle/api/**/*.go"
+  - "app/tablehandle/internal/**/*.go"
   - "utility/**/*.go"
 ---
 
@@ -19,7 +19,7 @@ api/<模块>/v1（结构体 + g.Meta）
 
 - controller 只依赖 `service`，不直接依赖 `dao`；新代码禁止跨层调用。
 - logic 不 import `ghttp`/`grpc`、不写响应；失败返回 error，由中间件或 gRPC 层统一转换。
-- `utility/` 不得 import `app/template`；需要反向回调时用接口 + 注册。
+- `utility/` 不得 import `app/tablehandle`；需要反向回调时用接口 + 注册。
 - `model` 只放数据结构与 `Build` 这类组合逻辑，不依赖 `logic`/`service`。
 - api 定义目录只放结构体与校验：可引用 `internal/model` 的数据结构，不引用 logic/dao/controller，不写业务判断。
 
@@ -27,24 +27,24 @@ api/<模块>/v1（结构体 + g.Meta）
 
 | 要加的东西 | 位置 | 细则归属 |
 |---|---|---|
-| 接口定义（HTTP） | `app/template/api/<模块>/v1/` | [02](02-api-validation.md) |
-| proto 与 gRPC 契约 | `app/template/manifest/protobuf/<模块>/<版本>/` | [11](11-grpc-protobuf.md) |
-| 控制器 | `app/template/internal/controller/<模块>/` | [02](02-api-validation.md) |
-| service（生成） | `app/template/internal/service/` | 生成物，不手改、不放实现 |
-| 业务实现（logic） | `app/template/internal/logic/<模块>/` | [04](04-transaction.md)、[05](05-remote-cache.md)、[06](06-async-task.md) |
-| dao（生成 + 手写 base） | `app/template/internal/dao/` | [03](03-db-migration.md) |
-| model / do / entity | `app/template/internal/model/` | [03](03-db-migration.md) |
-| 枚举、编码前缀、队列与任务类型 | `app/template/internal/consts/` | [project.md](project.md)「状态与常量」 |
-| 异步任务与生产注册 | `app/template/internal/task/` | [06](06-async-task.md) |
-| 子命令装配 | `app/template/internal/cmd/`（http/grpc/worker/migrate） | 本文件 |
+| 接口定义（HTTP） | `app/tablehandle/api/<模块>/v1/` | [02](02-api-validation.md) |
+| proto 与 gRPC 契约 | `app/tablehandle/manifest/protobuf/<模块>/<版本>/` | [11](11-grpc-protobuf.md) |
+| 控制器 | `app/tablehandle/internal/controller/<模块>/` | [02](02-api-validation.md) |
+| service（生成） | `app/tablehandle/internal/service/` | 生成物，不手改、不放实现 |
+| 业务实现（logic） | `app/tablehandle/internal/logic/<模块>/` | [04](04-transaction.md)、[05](05-remote-cache.md)、[06](06-async-task.md) |
+| dao（生成 + 手写 base） | `app/tablehandle/internal/dao/` | [03](03-db-migration.md) |
+| model / do / entity | `app/tablehandle/internal/model/` | [03](03-db-migration.md) |
+| 枚举、编码前缀、队列与任务类型 | `app/tablehandle/internal/consts/` | [project.md](project.md)「状态与常量」 |
+| 异步任务与生产注册 | `app/tablehandle/internal/task/` | [06](06-async-task.md) |
+| 子命令装配 | `app/tablehandle/internal/cmd/`（http/grpc/worker/migrate） | 本文件 |
 | 跨进程能力 | `utility/`（config、database、connector、filter、lock、kafka、feishu、middleware、requestid、infra） | [05](05-remote-cache.md) |
-| 迁移 | `app/template/manifest/migration/` | [03](03-db-migration.md) |
+| 迁移 | `app/tablehandle/manifest/migration/` | [03](03-db-migration.md) |
 
 ## 生成器顺序
 
-在 `app/template` 或仓库根执行（根 Makefile 已代理）：
+在 `app/tablehandle` 或仓库根执行（根 Makefile 已代理）：
 
-1. goose 迁移建表（`make migrate-create name=xxx` → `make migrate-up`）→ 在 `app/template/hack/config.yaml` 的 `gen.dao.tables` 登记 → `make dao`；
+1. goose 迁移建表（`make migrate-create name=xxx` → `make migrate-up`）→ 在 `app/tablehandle/hack/config.yaml` 的 `gen.dao.tables` 登记 → `make dao`；
 2. `api/<模块>/v1` 写 Req/Res → `make ctrl` 生成 controller 骨架（`<模块>_new.go`、`<模块>_v1_<动作>.go`）；
 3. `internal/logic/<模块>` 实现 → `make service` 生成/更新接口；
 4. 在 `internal/cmd/http.go` 的 `/v1` 分组注册 `group.Bind(<模块>.New(...))`；gRPC 在 `internal/cmd/grpc.go` 注册；
@@ -54,7 +54,7 @@ api/<模块>/v1（结构体 + g.Meta）
 - `dao/<表>.go` 只允许末尾追加自定义方法；`*_new.go` 生成一次后可改。
 - **生成 DAO 只用 `make dao`**：它先 `gf gen dao`，再自动扫描 `internal/dao/internal` 下生成的表并补成嵌入 `baseDao` 的形状（跳过 `goose_*`；v2.10.3 不支持自定义 DAO 模板，只能生成后补）。
   - 绕过 `make dao` 直接跑 `gf gen dao` 会丢掉 `One/List/Page`，`internal/dao/shape_test.go` 会编译失败。
-- 改表后按「迁移 → `app/template/hack/config.yaml` 登记 → `make dao`」顺序走；金额列依赖该文件里的 `typeMapping`（`NUMERIC` → `decimal.Decimal`），别在生成物上手工改类型。
+- 改表后按「迁移 → `app/tablehandle/hack/config.yaml` 登记 → `make dao`」顺序走；金额列依赖该文件里的 `typeMapping`（`NUMERIC` → `decimal.Decimal`），别在生成物上手工改类型。
 
 ## 模块注册
 

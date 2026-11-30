@@ -1,8 +1,8 @@
 ---
 paths:
-  - "app/template/internal/task/**/*.go"
-  - "app/template/internal/logic/**/*.go"
-  - "app/template/internal/consts/**/*.go"
+  - "app/tablehandle/internal/task/**/*.go"
+  - "app/tablehandle/internal/logic/**/*.go"
+  - "app/tablehandle/internal/consts/**/*.go"
   - "utility/kafka/**/*.go"
 ---
 

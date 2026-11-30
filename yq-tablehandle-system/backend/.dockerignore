@@ -1,0 +1,14 @@
+.git
+.gitignore
+.claude
+.env
+.env.*
+bin/
+data/
+**/runtime/
+**/temp/
+*.md
+*.test
+.DS_Store
+**/manifest/config/config.yaml
+**/hack/config.yaml

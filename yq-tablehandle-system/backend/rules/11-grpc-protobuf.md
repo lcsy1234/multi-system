@@ -1,17 +1,17 @@
 ---
 paths:
-  - "app/template/manifest/protobuf/**/*.proto"
-  - "app/template/api/**/*.pb.go"
-  - "app/template/internal/cmd/grpc.go"
+  - "app/tablehandle/manifest/protobuf/**/*.proto"
+  - "app/tablehandle/api/**/*.pb.go"
+  - "app/tablehandle/internal/cmd/grpc.go"
 ---
 
 # gRPC 与 protobuf
 
 ## 契约位置
 
-- proto 源文件：`app/template/manifest/protobuf/<模块>/<版本>/<模块>.proto`，版本目录用 `v1`、`v2`，与 HTTP 的 `api/<模块>/v1` 对齐。
-- 生成物：`app/template/api/<模块>/<版本>/*.pb.go`（消息与 client/server 桩）、`internal/controller/<模块>/` 下的 gRPC 控制器骨架。
-- 生成命令在 `app/template` 下执行 `make proto`（等价 `gf gen pb -p manifest/protobuf -a api -c internal/controller`）；插件安装用 `make proto.deps`，`protoc` 与 `gf` CLI 需预装。
+- proto 源文件：`app/tablehandle/manifest/protobuf/<模块>/<版本>/<模块>.proto`，版本目录用 `v1`、`v2`，与 HTTP 的 `api/<模块>/v1` 对齐。
+- 生成物：`app/tablehandle/api/<模块>/<版本>/*.pb.go`（消息与 client/server 桩）、`internal/controller/<模块>/` 下的 gRPC 控制器骨架。
+- 生成命令在 `app/tablehandle` 下执行 `make proto`（等价 `gf gen pb -p manifest/protobuf -a api -c internal/controller`）；插件安装用 `make proto.deps`，`protoc` 与 `gf` CLI 需预装。
 - **生成文件提交进仓库**：只有契约变更时才需要重新生成，日常开发不依赖 protoc 工具链。
 
 ## 规则

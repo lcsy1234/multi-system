@@ -1,7 +1,7 @@
 ---
 paths:
-  - "app/template/api/**/*.go"
-  - "app/template/internal/controller/**/*.go"
+  - "app/tablehandle/api/**/*.go"
+  - "app/tablehandle/internal/controller/**/*.go"
 ---
 
 # 接口与校验
@@ -12,8 +12,8 @@ paths:
 
 ## 1 位置与生成
 
-- api 定义：`app/template/api/<模块>/v1/<模块>.go`（Req/Res 手写）；`app/template/api/<模块>/<模块>.go` 是生成的 `I<模块>V1` 接口，**不手改**。
-- controller：`app/template/internal/controller/<模块>/`。`<模块>_new.go` 生成一次后可改；`<模块>_v1_<动作>.go` 由 `make ctrl` 生成骨架，手写实现。
+- api 定义：`app/tablehandle/api/<模块>/v1/<模块>.go`（Req/Res 手写）；`app/tablehandle/api/<模块>/<模块>.go` 是生成的 `I<模块>V1` 接口，**不手改**。
+- controller：`app/tablehandle/internal/controller/<模块>/`。`<模块>_new.go` 生成一次后可改；`<模块>_v1_<动作>.go` 由 `make ctrl` 生成骨架，手写实现。
 - 新模块必须在 `internal/cmd/http.go` 的 `/v1` 分组 `group.Bind(...)` 注册，否则访问不到；完整顺序见 [10-goframe-layering.md](10-goframe-layering.md) 的「生成器顺序」。
 
 ## 2 命名

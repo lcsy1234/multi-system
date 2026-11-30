@@ -5,12 +5,14 @@ import "./assets/style/global.less";
 import ReportPage from "./components/Report";
 import { JsonConverter } from "./JsonConverter";
 import { ShrimpConverter } from "./ShrimpConverter";
+import ScriptManager from "./pages/script-manager";
 
 const menuItems = [
   { key: "reports", label: "智能填报", children: [
     { key: "#report", label: "工厂数据智能填报" },
   ] },
   { key: "scripts", label: "AI 脚本", children: [
+    { key: "#script-manager", label: "脚本管理" },
     { key: "#json", label: "AI 优化脚本" },
     { key: "#script-json", label: "脚本转 JSON" },
     { key: "#shrimp-json", label: "元气小虾米转 JSON" },
@@ -24,10 +26,11 @@ function App() {
   const converter = page === "#json";
   const script = page === "#script-json";
   const shrimp = page === "#shrimp-json";
+  const manager = page === "#script-manager";
   const navigation = (
     <nav aria-label="工作台模块">
       <Menu mode="inline" items={menuItems} defaultOpenKeys={["reports", "scripts"]}
-        selectedKeys={[converter || script || shrimp ? page : "#report"]}
+        selectedKeys={[converter || script || shrimp || manager ? page : "#report"]}
         onClick={({ key }) => { location.hash = key; setDrawerOpen(false); }} />
     </nav>
   );
@@ -48,7 +51,7 @@ function App() {
         </div>
         <span className="online">
           <em />
-          {shrimp ? "元气小虾米" : script ? "本地脚本" : converter ? "DeepSeek" : mode}
+          {manager ? "脚本管理" : shrimp ? "元气小虾米" : script ? "本地脚本" : converter ? "DeepSeek" : mode}
         </span>
       </header>
       <div className="workbench-layout">
@@ -59,7 +62,8 @@ function App() {
       <div hidden={!shrimp}><ShrimpConverter /></div>
       <div hidden={!converter}><JsonConverter key={optimization.revision} initial={optimization.sample} /></div>
       <div hidden={!script}><JsonConverter local onOptimize={sample => { setOptimization(prev => ({sample, revision:prev.revision + 1})); location.hash = "json"; }} /></div>
-        <div hidden={converter || script || shrimp}><ReportPage onMode={setMode} /></div>
+        <div hidden={!manager}><ScriptManager /></div>
+        <div hidden={manager || converter || script || shrimp}><ReportPage onMode={setMode} /></div>
       </div>
       </div>
     </div>

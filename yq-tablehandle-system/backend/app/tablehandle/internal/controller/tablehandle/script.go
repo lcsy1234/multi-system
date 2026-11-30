@@ -3,11 +3,13 @@ package tablehandle
 import (
 	"context"
 	"encoding/json"
+	"github.com/gogf/gf/v2/os/glog"
 	v1 "multi-system/yq-tablehandle-system/backend/app/tablehandle/api/admin/script/v1"
 	"strings"
 )
 
 func (scriptController) Optimize(ctx context.Context, input *v1.OptimizeReq) (*v1.OptimizeRes, error) {
+	glog.Infof(ctx, "Optimize")
 	if strings.TrimSpace(input.Sample) == "" || strings.TrimSpace(input.Instruction) == "" || len(input.Sample) > conversionLimit || len(input.Instruction) > 8192 || len(input.Previous) > 32768 || len(input.Actual) > conversionLimit {
 		return nil, apiError{400, "请填写样本（最多 64 KiB）和处理要求（最多 8 KiB）"}
 	}

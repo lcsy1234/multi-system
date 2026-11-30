@@ -1,6 +1,6 @@
 ---
 paths:
-  - "app/template/internal/logic/**/*.go"
+  - "app/tablehandle/internal/logic/**/*.go"
   - "utility/connector/**/*.go"
   - "utility/kafka/**/*.go"
   - "utility/lock/**/*.go"
@@ -46,7 +46,7 @@ paths:
 
 ## 配置
 
-- 运行配置在 `app/template/manifest/config/config.example.yaml`（本地复制成 `config.yaml`）；环境变量按配置路径的大写、点转下划线形式覆盖，可直接写在 `.env` 或部署环境中。
+- 运行配置在 `app/tablehandle/manifest/config/config.example.yaml`（本地复制成 `config.yaml`）；环境变量按配置路径的大写、点转下划线形式覆盖，可直接写在 `.env` 或部署环境中。
 - 强类型配置定义在 `utility/config`，改字段要同步：结构体、默认值、`config.example.yaml`、Nacos 样例五处。
 - Nacos 启用时**整份替换**本地配置：远程文档必须包含全部配置块，缺块会以零值运行；改本地样例时同步改远程样例。
 - 敏感项走环境变量或配置中心；不提交真实密钥、webhook、证书。

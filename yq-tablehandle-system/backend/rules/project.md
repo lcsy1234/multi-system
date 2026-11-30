@@ -6,7 +6,7 @@
 
 | 项 | 事实 |
 |---|---|
-| module | `codeup.aliyun.com/yuanqisenlin/template-gf` |
+| module | `multi-system/yq-tablehandle-system/backend` |
 | 语言 | Go，`go.mod` 声明 `go 1.23.0` |
 | 框架 | GoFrame v2.10.3（HTTP + gRPC） |
 | 数据库 | PostgreSQL（`contrib/drivers/pgsql`，`lib/pq`） |
@@ -33,7 +33,7 @@
 
 | 项 | 约定 |
 |---|---|
-| 应用目录 | `app/template`，`boot/<role>/main.go` 四个发布入口，装配共用 `internal/cmd` |
+| 应用目录 | `app/tablehandle`，`boot/<role>/main.go` 四个发布入口，装配共用 `internal/cmd` |
 | 进程 | `http`(`:8080`) / `grpc`(`:9090`) / `worker` / `migrate` |
 | 数据库 | PostgreSQL；时间 `TIMESTAMPTZ`；金额见「业务域」 |
 | 迁移 | `YYYYMMDDHHMMSS_<表名>.sql`，`make migrate-*`，只增不改 |
@@ -46,7 +46,7 @@
 ## 目录事实
 
 ```
-app/template/
+app/tablehandle/
   boot/<role>/main.go      四个发布入口（http / grpc / worker / migrate）
   api/<模块>/{<模块>.go, v1/}   生成接口 + Req/Res + pb
   internal/cmd/            http / grpc / worker / migrate 子命令
@@ -69,7 +69,7 @@ hack/                      make 片段（hack.mk、hack-cli.mk）、dao_shape.py
 
 | 命令 | 作用 | 前置 |
 |---|---|---|
-| `make dao` | 由库表生成 `dao/`、`model/do`、`model/entity` | 迁移已执行；`app/template/hack/config.yaml` 的 `gen.dao.tables` 已登记 |
+| `make dao` | 由库表生成 `dao/`、`model/do`、`model/entity` | 迁移已执行；`app/tablehandle/hack/config.yaml` 的 `gen.dao.tables` 已登记 |
 | `make dao.overwrite` | 重刷 `dao/` 索引文件（丢弃手改） | 确认没有自定义方法 |
 | `make ctrl` | 由 `api/` 生成 controller 骨架 | api Req/Res 已写好 |
 | `make service` | 由 `logic/` 生成 service 接口 | 新 logic 包已注册 |
@@ -95,7 +95,7 @@ hack/                      make 片段（hack.mk、hack-cli.mk）、dao_shape.py
 | 对端 | 方式 | 现状 | 注意 |
 |---|---|---|---|
 | PostgreSQL | `utility/database` + gdb | 可用 | 本机或外部 PostgreSQL |
-| Redis / Asynq | `app/template/internal/task` + `asynq.redis` | 可用 | 队列权重在 `asynq.queues` |
+| Redis / Asynq | `app/tablehandle/internal/task` + `asynq.redis` | 可用 | 队列权重在 `asynq.queues` |
 | Kafka | `utility/kafka` | 可用 | topic / group 走配置 |
 | Nacos | `utility/config` 适配器 | 可用（默认关） | 启用时**整份替换**本地配置 |
 | 飞书自定义机器人 | `utility/feishu` | 可用 | webhook 为空时记 Warn 跳过 |
@@ -132,7 +132,7 @@ gofmt -l .          # 只对本次改动文件要求空输出
 Makefile 已统一排除 `./boot`，直接跑标准命令时请自行加
 `$(go list ./... | grep -v /boot)`。
 
-Make 等价目标：`make build`（`go build` 四个角色到 `bin/template-<role>`）、`make test`、`make check`、`make vet`、`make fmt`。
+Make 等价目标：`make build`（`go build` 四个角色到 `bin/tablehandle-<role>`）、`make test`、`make check`、`make vet`、`make fmt`。
 
 集成用例需要真实 PostgreSQL（`go test -tags=integration ./...`）；本机可用已有 PostgreSQL 实例，跑之前先确认 `5432` 可达。
 

@@ -1,0 +1,25 @@
+# CLI tool configuration, only used in development.
+# https://goframe.org/docs/cli
+gfcli:
+  build:
+    name: "template"
+    arch: "amd64"
+    system: "linux"
+
+  # Generate DAO/DO/Entity from PostgreSQL tables:
+  #   cd app/tablehandle && make dao
+  gen:
+    dao:
+      - link: "pgsql:seed:seed_local_only@tcp(127.0.0.1:5432)/gf_template"
+        descriptionTag: true
+        noModelComment: true
+        path: "./internal"
+        tables: "demo_item"
+        # 金额列统一生成 decimal.Decimal，禁止 float64。
+        typeMapping:
+          decimal:
+            type: decimal.Decimal
+            import: github.com/shopspring/decimal
+          numeric:
+            type: decimal.Decimal
+            import: github.com/shopspring/decimal

@@ -3,7 +3,7 @@ paths:
   - "**/*_test.go"
   - "**/go.mod"
   - "Makefile"
-  - "app/template/Makefile"
+  - "app/tablehandle/Makefile"
 ---
 
 # 测试与审查
@@ -39,7 +39,7 @@ paths:
 
 - 各层级分别报告，互不替代；「打包跳过测试」不算通过。
 - `make check`（角色构建 + build/vet + 单元守卫）是提交前的最小集合；`make test` / `make vet` / `make fmt` 等价于上表。
-- `make build` 在仓库根用 `go build` 产出 `bin/template-<role>`，不需要 gf CLI；`make -C app/template build` 才走 `gf build`（需 gf CLI）。没有 CLI 时用 `make check` 证明编译（包级命令已排除 `boot/`），并写明用的是哪条命令。
+- `make build` 在仓库根用 `go build` 产出 `bin/tablehandle-<role>`，不需要 gf CLI；`make -C app/tablehandle build` 才走 `gf build`（需 gf CLI）。没有 CLI 时用 `make check` 证明编译（包级命令已排除 `boot/`），并写明用的是哪条命令。
 - 未配置且未实际执行的 `golangci-lint` 不得写成「已通过」。
 - 使用项目现有命令，不为这次验证引入新框架；覆盖率门槛只在 CI 明确配置时成立。
 - 工具链问题（本机 Go 低于 `go.mod` 要求）按 [`project.md` 验证命令](project.md#验证命令)处理，不因此跳过验证。
@@ -52,7 +52,7 @@ paths:
 
 ```bash
 make check                                                     # 角色构建 + build/vet + 单元守卫
-cd app/template && go test -tags=integration ./...                    # 集成守卫（需真实 PG）
+cd app/tablehandle && go test -tags=integration ./...                    # 集成守卫（需真实 PG）
 ```
 
 ### 单元守卫（`internal/guard`，无需数据库）
@@ -79,7 +79,7 @@ cd app/template && go test -tags=integration ./...                    # 集成�
 | `TestAllTableDAOsEmbedBaseDao` | `internal/dao/*.go` 的每个表 DAO 都嵌入 `*baseDao` | 新增表绕过 make dao / 形状脚本漏表 |
 | `TestMigrationTablesMatchDAO` | 迁移建的表与 `dao/internal` 的 table 一一对应 | 建了表没生成 DAO，或 DAO 指向已删表 |
 | `TestReadmeEntryPaths` | README 只写一种入口方案，四种角色文件/目录齐全 | 文档与入口漂移 |
-| `TestEntryDocsConsistency` | 合并入口不存在时，README/AGENTS/rules 的纯文本与目录树也不得再提 `main.go`、`go build ./app/template` | 元守卫只看反引号路径，漏掉纯文本漂移 |
+| `TestEntryDocsConsistency` | 合并入口不存在时，README/AGENTS/rules 的纯文本与目录树也不得再提 `main.go`、`go build ./app/tablehandle` | 元守卫只看反引号路径，漏掉纯文本漂移 |
 | `TestReadmeModelTypes` | README 示例里的 `model.Xxx` 必须真实存在于 `internal/model` | 文档抄错类型名，读者编译失败 |
 | `TestDocsLifecycleADR` | ADR 编号、Status 合法；superseded 必须带日期与原因 | 决策被删除，或只标 superseded 不写为什么 |
 | `TestDocsLifecycleGlossary` | 每个术语块有非空 `_Avoid_` | 词表退化成只有词条、没有边界 |

@@ -77,6 +77,24 @@ func TestNoDataAndSQL(t *testing.T) {
 		t.Fatal("SQL accepted")
 	}
 }
+func TestXiaomiReport(t *testing.T) {
+	job := fixture(t)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		var payload map[string]string
+		if req.Method != http.MethodPost || req.Header.Get("Authorization") != "Bearer fixture" || json.NewDecoder(req.Body).Decode(&payload) != nil || payload["content"] == "" {
+			t.Error("unexpected RPC request")
+		}
+		plan, _ := json.Marshal(Query{Table: production, Mapping: map[string]string{"日期": day, "工厂名称": plant, "实际产量_箱": "实际产量"}})
+		json.NewEncoder(w).Encode(map[string]any{"ok": true, "content": string(plan)})
+	}))
+	defer server.Close()
+	t.Setenv("AGENTSHUB_TOKEN", "fixture")
+	t.Setenv("AGENTSHUB_RPC_URL", server.URL)
+	if err := job.run(t.Context()); err != nil || job.report.Rows != 14 {
+		t.Fatalf("rows=%d err=%v", job.report.Rows, err)
+	}
+}
+
 func TestDeepSeekToolLoop(t *testing.T) {
 	j := fixture(t)
 	calls := 0

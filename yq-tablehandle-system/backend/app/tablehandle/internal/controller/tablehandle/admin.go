@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"github.com/gogf/gf/v2/net/ghttp"
+	"github.com/gogf/gf/v2/os/glog"
 	"multi-system/yq-tablehandle-system/backend/app/tablehandle/api/admin/conversion"
 	cv1 "multi-system/yq-tablehandle-system/backend/app/tablehandle/api/admin/conversion/v1"
 	"multi-system/yq-tablehandle-system/backend/app/tablehandle/api/admin/script"
@@ -18,7 +19,10 @@ type apiError struct {
 	message string
 }
 
-func (e apiError) Error() string { return e.message }
+func (e apiError) Error() string {
+	glog.Infof(context.Background(), "tablehandle API error: status=%d", e.status)
+	return e.message
+}
 func bindAdmin(group *ghttp.RouterGroup, conversions conversion.IConversionV1, scripts script.IScriptV1) {
 	const invalidContent = "请输入非空文本，最大 64 KiB"
 	group.POST(cv1.ConvertPath, jsonHandler(6*conversionLimit+128, invalidContent, conversions.Convert))

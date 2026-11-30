@@ -3,6 +3,7 @@ package tablehandle
 import (
 	"bytes"
 	"encoding/json"
+	"github.com/gogf/gf/v2/os/glog"
 	v1 "multi-system/yq-tablehandle-system/backend/app/tablehandle/api/admin/conversion/v1"
 	"multi-system/yq-tablehandle-system/backend/app/tablehandle/internal/logic/report"
 
@@ -16,6 +17,7 @@ import (
 const conversionLimit = 64 << 10
 
 func (conversionController) Convert(ctx context.Context, input *v1.ConvertReq) (*v1.ConvertRes, error) {
+	glog.Infof(ctx, "Convert")
 	if strings.TrimSpace(input.Content) == "" || len(input.Content) > conversionLimit {
 		return nil, apiError{400, "请输入非空文本，最大 64 KiB"}
 	}
@@ -23,6 +25,10 @@ func (conversionController) Convert(ctx context.Context, input *v1.ConvertReq) (
 	if err != nil {
 		return nil, err
 	}
+	return formatConvertedReply(reply)
+}
+
+func formatConvertedReply(reply *schema.Message) (*v1.ConvertRes, error) {
 	var envelope struct {
 		Converted json.RawMessage `json:"converted"`
 	}

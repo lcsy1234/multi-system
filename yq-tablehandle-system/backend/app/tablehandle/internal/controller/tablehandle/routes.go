@@ -32,7 +32,9 @@ func Bind(server *ghttp.Server, dir string) {
 	r.GET("/options", func(c *ghttp.Request) {
 
 		mode := "本地演示"
-		if os.Getenv("DEEPSEEK_API_KEY") != "" {
+		if os.Getenv("AGENTSHUB_TOKEN") != "" {
+			mode = "元气小虾米"
+		} else if os.Getenv("DEEPSEEK_API_KEY") != "" {
 			mode = "DeepSeek"
 		}
 		writeJSON(c, 200, report.Options(mode))

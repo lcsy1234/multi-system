@@ -1,7 +1,7 @@
 ---
 paths:
-  - "app/template/internal/logic/**/*.go"
-  - "app/template/internal/dao/**/*.go"
+  - "app/tablehandle/internal/logic/**/*.go"
+  - "app/tablehandle/internal/dao/**/*.go"
 ---
 
 # 事务与一致性

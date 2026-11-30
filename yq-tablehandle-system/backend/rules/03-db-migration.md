@@ -1,15 +1,15 @@
 ---
 paths:
-  - "app/template/manifest/migration/**/*.sql"
-  - "app/template/internal/dao/**/*.go"
-  - "app/template/internal/model/**/*.go"
+  - "app/tablehandle/manifest/migration/**/*.sql"
+  - "app/tablehandle/internal/dao/**/*.go"
+  - "app/tablehandle/internal/model/**/*.go"
 ---
 
 # 数据库、迁移与查询
 
 ## 迁移
 
-- 任何表结构变更都走 goose（`app/template/manifest/migration/`），禁止直接改库再补代码；SQL 通过 `embed.go` 打进二进制。
+- 任何表结构变更都走 goose（`app/tablehandle/manifest/migration/`），禁止直接改库再补代码；SQL 通过 `embed.go` 打进二进制。
 - 文件名 `YYYYMMDDHHMMSS_<表名>.sql`，由 `make migrate-create name=xxx` 生成；一个文件只做一件事（建表、加字段、加索引分开）。
 - Up 与 Down 都必须可执行；Down 按依赖倒序 `DROP`。
 - **已上线的迁移不回头改**，一律新增；功能未上线时才允许改初始脚本。
@@ -105,6 +105,6 @@ if len(codes) == 0 {
 
 ## 生成物
 
-- `make dao` 前必须先执行迁移并在 `app/template/hack/config.yaml` 的 `gen.dao.tables` 登记新表；迁移建的表与 `dao/internal` 必须一一对应，由 `TestMigrationTablesMatchDAO` 拦住。
+- `make dao` 前必须先执行迁移并在 `app/tablehandle/hack/config.yaml` 的 `gen.dao.tables` 登记新表；迁移建的表与 `dao/internal` 必须一一对应，由 `TestMigrationTablesMatchDAO` 拦住。
 - `dao/internal`、`model/entity`、`model/do` 不手改；`dao/<表>.go` 只允许末尾追加自定义方法（通用清单见 [10](10-goframe-layering.md#生成器顺序)）。
 - `make dao.overwrite` 会重刷 `dao/` 索引文件并丢弃手改，只在确认没有自定义方法时执行。

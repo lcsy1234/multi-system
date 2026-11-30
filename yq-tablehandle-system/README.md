@@ -4,6 +4,8 @@
 
 ## 启动
 
+表单电子化的下一阶段设计见[工厂表单电子化 TRD（讨论稿）](docs/form-digitization-trd.md)。下文的启动说明针对现有工作台，不代表讨论稿中的功能已经实现。
+
 需要 Go 1.24.13+、Node.js 20.19+ 或 22.12+、npm。以下命令从仓库根目录执行。
 
 **终端一，启动 GoFrame 后端**
@@ -15,7 +17,7 @@ cd backend
 make run
 ```
 
-后端采用 `template-gf` 的 `ai.hy` 分支 HTTP 结构和 GoFrame v2.10.3。在 `backend` 下也可执行 `go run ./app/tablehandle/boot/http`。默认监听 `127.0.0.1:8191`，可用 `TABLEHANDLE_HTTP_ADDR` 覆盖；该应用不需要模板中的数据库、Redis 或 worker。
+后端采用 `template-gf` 的 `ai.hy` 分支完整种子代码。在 `backend` 下也可执行 `go run ./app/tablehandle/boot/http`。默认监听 `127.0.0.1:8191`，可用 `TABLEHANDLE_HTTP_ADDR` 覆盖；本地报表模式不依赖数据库或 Redis。种子基础设施及其他角色见 [后端说明](backend/README.md)。
 
 **终端二，启动网页**
 
@@ -35,10 +37,23 @@ npm run dev
 | --- | --- | --- |
 | 智能填报 | 工厂数据智能填报 | `plugin://tablehandle/report` |
 | AI 脚本 | AI 优化脚本 | `plugin://tablehandle/ai-script` |
+| AI 脚本 | 脚本管理 | `plugin://tablehandle/script-manager` |
 | AI 脚本 | 脚本转 JSON | `plugin://tablehandle/script-json` |
 | AI 脚本 | 元气小虾米转 JSON | `plugin://tablehandle/shrimp-json` |
 
 宿主联调还需要配置业务网关：SDK 的 JSON 请求走宿主 baseURL，应将 `src/config.url.tablehandle.ts` 中的业务接口转发给 GoFrame，并把 GoFrame 的原始 JSON 包装成宿主的 `{ code, data, message }` 契约。SSE `/api/run`、模板 `/api/sample` 和结果 `/api/results/:id` 使用宿主同源的鉴权转发，透传事件流和文件，关闭 SSE 缓冲；Vite 代理不作用于宿主页面。脚本试跑需要宿主 CSP 允许 Blob Worker 和 WebAssembly。
+
+**脚本管理：运行本机整包备料脚本**
+
+先按整包备料源码说明安装其依赖和 Chrome。在 `yq-tablehandle-system` 目录另开终端（Node 20.19+）：
+
+```sh
+node --env-file=.env runner/runner.mjs /Users/yqsl/Documents/work/project/playwright/mes-whole-package-prepare
+```
+
+在工作台「AI 脚本 → 脚本管理」输入终端连接码。手动选择无需模型；配置 `.env` 中的 DeepSeek 后可从任务描述生成待核对参数。点击确认才会启动真实测试业务操作，需在独立 Chrome 手动登录。执行器不读取日常浏览器会话，不支持总部路线、自动重试或生产环境。网页显示当前执行器最近一次任务，重启会清空状态；历史报告仍由原脚本本地保存。保持执行器终端开启。
+
+默认只接受 `http://127.0.0.1:5175`。正式插件需登记上述菜单、在本机以 `WORKBENCH_ORIGIN` 指定可信工作台的精确 origin，且宿主 CSP 和浏览器策略须允许连接本机 `http://127.0.0.1:8192`。不要将执行器暴露到网络。
 
 **选择运行模式**
 
@@ -47,6 +62,8 @@ npm run dev
 - 默认留空密钥即可体验。本地演示模式按固定顺序执行四个 Eino 工具，支持自动匹配已知列名和“只填实际产量和良品率，汇总行保留公式”一类的指标选择。
 - 使用大模型时，在子项目的 `.env` 填入 `DEEPSEEK_API_KEY` 后重启后端，右上角会显示 DeepSeek。默认模型为 `deepseek-flash`，可通过 `DEEPSEEK_MODEL` 和 `DEEPSEEK_BASE_URL` 指定支持工具调用的模型及地址。已导出的环境变量优先。在线模式会向配置的模型服务发送模板解析信息、筛选说明和工具返回的 Mock 数据。
 - 在线模式使用 Eino ReAct 和 DeepSeek ChatModel。模型决定表头与字段的对应关系和需要写入的指标。服务端固定工厂与日期范围，并从真实查询结果取值。调用顺序、字段、目标行和工作表均经过校验。模型或工具报错时网页显示失败原因，可修改条件后重新发起任务。
+
+- 智能填报优先使用元气小虾米：在子项目 `.env` 设置 `AGENTSHUB_TOKEN` 并重启后端，可用 `AGENTSHUB_RPC_URL` 覆盖内网地址。仅向 RPC 发送表头、来源元数据和补充说明，查询与回填仍在本地执行。默认地址为明文 HTTP，请仅在可信内网使用，优先配置 HTTPS。此配置不改变其他页面的 AI 服务。
 
 ## 体验示例
 
