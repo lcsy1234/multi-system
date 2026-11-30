@@ -1,0 +1,281 @@
+import { strFromU8, unzipSync } from "fflate";
+import { format } from "ssf";
+import type { CSSProperties } from "react";
+
+const main = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
+const relations =
+  "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+const elements = (node: Element | Document | undefined, name: string) =>
+  Array.from(node?.getElementsByTagNameNS(main, name) || []);
+const first = (node: Element | undefined, name: string) =>
+  elements(node, name)[0];
+const attr = (node: Element | undefined, key: string) =>
+  node?.getAttribute(key) ?? "";
+const numeric = (node: Element | undefined, key: string, fallback: number) =>
+  Number(attr(node, key) || fallback);
+
+function parseXml(bytes: Uint8Array | undefined) {
+  if (!bytes) throw Error("原件缺少必要的工作簿内容");
+  const xml = new DOMParser().parseFromString(
+    strFromU8(bytes),
+    "application/xml",
+  );
+  if (xml.doctype || xml.querySelector("parsererror"))
+    throw Error("原件的 XML 格式不受支持");
+  return xml;
+}
+
+function coords(address: string) {
+  const match = /^([A-Z]{1,3})([1-9]\d{0,6})$/.exec(address);
+  if (!match) throw Error("工作表包含无效坐标");
+  return {
+    row: Number(match[2]),
+    col: Array.from(match[1]).reduce(
+      (value, char) => value * 26 + char.charCodeAt(0) - 64,
+      0,
+    ),
+  };
+}
+
+function colName(column: number): string {
+  return (
+    (column > 26 ? colName(Math.floor((column - 1) / 26)) : "") +
+    String.fromCharCode(65 + ((column - 1) % 26))
+  );
+}
+
+function argb(node: Element | undefined) {
+  const value = attr(node, "rgb");
+  return /^[\da-f]{8}$/i.test(value) ? "#" + value.slice(2) : undefined;
+}
+
+function styleList(xml: Document | undefined) {
+  const fonts = elements(xml, "font"),
+    fills = elements(xml, "fill"),
+    borders = elements(xml, "border");
+  const formats = new Map(
+    elements(xml, "numFmt").map((item) => [
+      numeric(item, "numFmtId", 0),
+      attr(item, "formatCode"),
+    ]),
+  );
+  return elements(elements(xml, "cellXfs")[0], "xf").map((format) => {
+    const font = fonts[numeric(format, "fontId", 0)],
+      fill = fills[numeric(format, "fillId", 0)],
+      border = borders[numeric(format, "borderId", 0)];
+    const alignment = first(format, "alignment"),
+      horizontal = attr(alignment, "horizontal"),
+      vertical = attr(alignment, "vertical");
+    const style: CSSProperties = {
+      fontFamily: attr(first(font, "name"), "val") || undefined,
+      fontSize: attr(first(font, "sz"), "val")
+        ? attr(first(font, "sz"), "val") + "pt"
+        : undefined,
+      fontWeight: first(font, "b") ? 700 : undefined,
+      fontStyle: first(font, "i") ? "italic" : undefined,
+      color: argb(first(font, "color")),
+      backgroundColor: argb(first(fill, "fgColor")),
+      textAlign: horizontal.startsWith("center")
+        ? "center"
+        : horizontal === "right"
+          ? "right"
+          : "left",
+      verticalAlign:
+        vertical === "center"
+          ? "middle"
+          : vertical === "top"
+            ? "top"
+            : "bottom",
+    };
+    for (const edge of ["top", "left", "bottom", "right"]) {
+      const line = first(border, edge),
+        kind = attr(line, "style");
+      if (kind)
+        Object.assign(style, {
+          ["border" + edge[0].toUpperCase() + edge.slice(1)]:
+            `${kind === "thick" ? 3 : kind === "medium" ? 2 : 1}px ${kind === "dashed" ? "dashed" : kind === "dotted" ? "dotted" : "solid"} ${argb(first(line, "color")) || "#444"}`,
+        });
+    }
+    const formatId = numeric(format, "numFmtId", 0);
+    return { style, numberFormat: formats.get(formatId) || formatId };
+  });
+}
+
+type ViewCell = {
+  address: string;
+  text: string;
+  formula: boolean;
+  style: CSSProperties;
+  rowSpan?: number;
+  colSpan?: number;
+};
+export type SheetView = {
+  name: string;
+  widths: number[];
+  rows: { height: number; cells: ViewCell[] }[];
+};
+
+function sheetView(
+  name: string,
+  xml: Document,
+  strings: string[],
+  styles: ReturnType<typeof styleList>,
+  date1904: boolean,
+  budget: { remaining: number },
+): SheetView {
+  let height = 1,
+    width = 1;
+  const cells = new Map<string, ViewCell>(),
+    hidden = new Set<string>(),
+    heights = new Map<number, number>();
+  function bounds(address: string) {
+    const point = coords(address);
+    height = Math.max(height, point.row);
+    width = Math.max(width, point.col);
+    if (height * width > 12000)
+      throw Error(`工作表「${name}」过大，请选择空白模板而非业务数据文件`);
+    return point;
+  }
+  function blank(address: string): ViewCell {
+    return { address, text: "", formula: false, style: {} };
+  }
+  for (const row of elements(xml, "row"))
+    heights.set(numeric(row, "r", 0), numeric(row, "ht", 0));
+  for (const cell of elements(xml, "c")) {
+    const address = attr(cell, "r");
+    bounds(address);
+    const type = attr(cell, "t"),
+      value = first(cell, "v")?.textContent || "";
+    const config = styles[numeric(cell, "s", 0)];
+    let text =
+      type === "s"
+        ? (strings[Number(value)] ?? "")
+        : type === "inlineStr"
+          ? elements(cell, "t")
+              .map((part) => part.textContent)
+              .join("")
+          : value;
+    if (
+      (!type || type === "n") &&
+      value !== "" &&
+      config?.numberFormat &&
+      Number.isFinite(Number(value))
+    )
+      text = format(config.numberFormat, Number(value), { date1904 });
+    cells.set(address, {
+      address,
+      text,
+      formula: !!first(cell, "f"),
+      style: config?.style || {},
+    });
+  }
+  for (const merge of elements(xml, "mergeCell")) {
+    const [start, end] = attr(merge, "ref").split(":");
+    const from = bounds(start),
+      to = bounds(end || start);
+    const master = cells.get(start) || blank(start);
+    master.rowSpan = to.row - from.row + 1;
+    master.colSpan = to.col - from.col + 1;
+    cells.set(start, master);
+    for (let row = from.row; row <= to.row; row++)
+      for (let col = from.col; col <= to.col; col++)
+        if (row !== from.row || col !== from.col) {
+          const covered = colName(col) + row;
+          if (hidden.has(covered)) throw Error("模板包含重叠的合并区域");
+          hidden.add(covered);
+        }
+  }
+  const defaults = elements(xml, "sheetFormatPr")[0];
+  budget.remaining -= height * width;
+  if (budget.remaining < 0) throw Error("模板所有工作表合计超过 24000 格");
+  const widths = Array<number>(width).fill(
+    numeric(defaults, "defaultColWidth", 9) * 7 + 5,
+  );
+  for (const col of elements(xml, "col"))
+    for (
+      let pos = Math.max(1, numeric(col, "min", 1));
+      pos <= Math.min(width, numeric(col, "max", 1));
+      pos++
+    )
+      widths[pos - 1] = numeric(col, "width", 9) * 7 + 5;
+  return {
+    name,
+    widths,
+    rows: Array.from({ length: height }, (_, position) => {
+      const row = position + 1;
+      return {
+        height: heights.get(row) || numeric(defaults, "defaultRowHeight", 15),
+        cells: Array.from(
+          { length: width },
+          (_, column) => colName(column + 1) + row,
+        )
+          .filter((address) => !hidden.has(address))
+          .map((address) => cells.get(address) || blank(address)),
+      };
+    }),
+  };
+}
+
+export async function openSheets(original: Blob) {
+  if (original.size > 8 * 1024 * 1024)
+    throw Error("请选择不超过 8 MB 的 XLSX 模板原件");
+  let total = 0;
+  const parts = unzipSync(new Uint8Array(await original.arrayBuffer()), {
+    filter: (entry) => {
+      if (
+        !/^xl\/(workbook\.xml|_rels\/workbook\.xml\.rels|styles\.xml|sharedStrings\.xml|worksheets\/[^/]+\.xml)$/.test(
+          entry.name,
+        )
+      )
+        return false;
+      total += entry.originalSize;
+      if (total > 32 * 1024 * 1024) throw Error("模板解压后过大");
+      return true;
+    },
+  });
+  const workbook = parseXml(parts["xl/workbook.xml"]);
+  const links = new Map(
+    Array.from(
+      parseXml(parts["xl/_rels/workbook.xml.rels"]).getElementsByTagNameNS(
+        "*",
+        "Relationship",
+      ),
+    ).map((link) => [attr(link, "Id"), attr(link, "Target")]),
+  );
+  const strings = parts["xl/sharedStrings.xml"]
+    ? elements(parseXml(parts["xl/sharedStrings.xml"]), "si").map((item) =>
+        elements(item, "t")
+          .map((text) => text.textContent)
+          .join(""),
+      )
+    : [];
+  const styles = styleList(
+    parts["xl/styles.xml"] && parseXml(parts["xl/styles.xml"]),
+  );
+  const sheets = elements(workbook, "sheet"),
+    budget = { remaining: 24000 };
+  if (sheets.length > 32) throw Error("一份模板最多支持 32 张工作表");
+  const date1904 = ["1", "true"].includes(
+    attr(elements(workbook, "workbookPr")[0], "date1904"),
+  );
+  const views = sheets.map((sheet) => {
+    const target = links.get(sheet.getAttributeNS(relations, "id") || "") || "";
+    return sheetView(
+      attr(sheet, "name"),
+      parseXml(
+        parts[
+          new URL(
+            target,
+            "https://local.invalid/xl/workbook.xml",
+          ).pathname.slice(1)
+        ],
+      ),
+      strings,
+      styles,
+      date1904,
+      budget,
+    );
+  });
+  if (!views.length) throw Error("原件中没有可读取的工作表");
+  return views;
+}

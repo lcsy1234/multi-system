@@ -1,7 +1,8 @@
-import { useContext, useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useContext, useEffect, useRef, useState } from "react";
 import { RequestContext } from "../service";
 import { userError } from "../errorMessages";
 import { FETCH_URLS } from "../config.url.tablehandle";
+const TemplateWorkbench = lazy(() => import('./TemplateWorkbench'));
 
 type Options = {
   factories: string[];
@@ -192,6 +193,7 @@ export default function ReportPage({ onMode }: { onMode?: (mode: string) => void
       <main>
         <div className="eyebrow">工厂工作台　/　智能填报</div>
         <h1>工厂数据智能填报</h1>
+        {!('__pangu' in window) && ['localhost','127.0.0.1','[::1]'].includes(location.hostname) && <Suspense fallback={<p>正在加载模板校对…</p>}><TemplateWorkbench /></Suspense>}
         <p className="lead">
           上传业务模板，按所选范围提取工厂数据，生成可下载的 Excel 报表。
         </p>
