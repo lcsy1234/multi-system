@@ -58,8 +58,16 @@ test("巡检导入一次，按计划日期查数；空日期不冒用历史数�
       .setInputFiles(
         fileURLToPath(new URL("../../../计量器具查核表.xlsx", import.meta.url)),
       );
+    await page.getByRole("button", { name: "对照原件" }).click();
     await page.getByRole("button", { name: "编辑 D6", exact: true }).click();
-    const binding = page.getByRole("combobox", { name: "绑定来源字段" });
+    await page.getByLabel("单元格文字").waitFor();
+    assert.equal(await page.getByRole("combobox", { name: /绑定来源字段/ }).count(), 0);
+    await page.getByRole("button", { name: "取消", exact: true }).click();
+    await page.getByRole("button", { name: "绑定变量", exact: true }).click();
+    await page.getByRole("button", { name: "编辑 D6", exact: true }).click();
+    assert.equal(await page.getByLabel("单元格文字").count(), 0);
+    await page.getByText(/当前工作表还没有已确认的绑定/).waitFor();
+    const binding = page.getByRole("combobox", { name: /绑定来源字段/ });
     await binding.fill("不存在的字段");
     await page.getByText("没有匹配的字段").waitFor();
     await binding.fill("实测");
@@ -70,11 +78,20 @@ test("巡检导入一次，按计划日期查数；空日期不冒用历史数�
     await binding.press("Enter");
     await page.getByRole("button", { name: "确认字段绑定" }).click();
     await page.getByRole("button", { name: "保存模板", exact: true }).click();
+    const preview = page.getByRole("table", { name: "模板草稿" });
+    const firstBinding = preview.locator('[data-address="D6"]');
+    const templateText = await firstBinding.getByRole("button").textContent();
+    assert.match(await firstBinding.innerText(), /实测值\s+exec_value\s+取值：待取值/);
+    assert.equal(await page.getByRole("table", { name: "原件" }).getByText("exec_value").count(), 0);
     assert.equal(
       await page.getByRole("button", { name: "生成本次报表" }).isDisabled(),
       true,
     );
     await page.getByLabel("任务编码（可选）").fill("T-002");
+    await firstBinding.getByText("取值：17", { exact: true }).waitFor();
+    assert.equal(await firstBinding.getByRole("button").textContent(), templateText);
+    await preview.locator('[data-address="D7"]').getByText("取值：0", { exact: true }).waitFor();
+    await page.getByRole("button", { name: "收起绑定变量" }).click();
     await page.getByRole("button", { name: "生成本次报表" }).click();
     const report = page.getByRole("table", { name: "本次报表" });
     await report

@@ -12,11 +12,13 @@ import InspectionSource, { type SourceSelection } from "./InspectionSource";
 function Sheet({
   view,
   edits,
+  annotations,
   onEdit,
   label = onEdit ? "模板草稿" : "原件",
 }: {
   view: SheetView;
   edits?: Record<string, string>;
+  annotations?: Record<string, { key: string; label?: string; value: string }>;
   onEdit?: (address: string, text: string) => void;
   label?: string;
 }) {
@@ -42,10 +44,12 @@ function Sheet({
               <tr key={index} style={{ height: `${row.height}pt` }}>
                 {row.cells.map((cell) => {
                   const text = edits?.[cell.address] ?? cell.text;
+                  const note = annotations?.[cell.address];
                   return (
                     <td
                       key={cell.address}
                       data-address={cell.address}
+                      onClick={onEdit && !cell.formula ? () => onEdit(cell.address, text) : undefined}
                       style={{
                         whiteSpace: "pre-wrap",
                         overflowWrap: "anywhere",
@@ -58,7 +62,7 @@ function Sheet({
                       {onEdit && !cell.formula ? (
                         <button
                           type="button"
-                          aria-label={`编辑 ${cell.address}`}
+                          aria-label={label === "原件" ? `编辑对应草稿 ${cell.address}` : `编辑 ${cell.address}`}
                           style={{
                             font: "inherit",
                             color: "inherit",
@@ -70,13 +74,17 @@ function Sheet({
                             width: "100%",
                             minHeight: "1.4em",
                           }}
-                          onClick={() => onEdit(cell.address, text)}
                         >
                           {text}
                         </button>
                       ) : (
                         text
                       )}
+                      {note && <div className="cell-binding">
+                        <strong>已绑定{note.label && ` · ${note.label}`}</strong>
+                        <code>{note.key}</code>
+                        <span>取值：{note.value}</span>
+                      </div>}
                     </td>
                   );
                 })}
@@ -92,7 +100,9 @@ function Sheet({
 export default function TemplateWorkbench() {
   const [selection, setSelection] = useState<SourceSelection>();
   const [binding, setBinding] = useState("");
-  const [compare, setCompare] = useState(true);
+  const [previewMode, setPreviewMode] = useState<"draft" | "compare" | "bindings">("draft");
+  const compare = previewMode === "compare";
+  const showBindings = previewMode === "bindings";
   const [report, setReport] = useState<{
     name: string;
     date: string;
@@ -115,6 +125,7 @@ export default function TemplateWorkbench() {
     setSheets(parsed);
     setDraft(next);
     setIndex(0);
+    setPreviewMode("draft");
     setReport(undefined);
     setEdit(undefined);
     setDirty(false);
@@ -140,7 +151,23 @@ export default function TemplateWorkbench() {
   function maySwitch() {
     return (!dirty && !edit) || window.confirm("放弃尚未保存的修改？");
   }
+  function leaveCell() {
+    if (edit && !window.confirm("放弃当前单元格尚未确认的修改？")) return false;
+    setEdit(undefined);
+    return true;
+  }
   const view = sheets[index];
+  function selectCell(address: string, text: string) {
+    if (!draft || !leaveCell()) return;
+    setEdit({ address, text: draft.edits[view.name]?.[address] ?? text });
+    setBinding(draft.bindings?.[view.name]?.[address] || "");
+  }
+  const bindings = Object.entries(draft?.bindings?.[view?.name] ?? {});
+  const annotations = showBindings ? Object.fromEntries(bindings.map(([address, key]) => {
+    const position = selection?.meta.fields.findIndex(field => field.key === key) ?? -1;
+    const value = selection && position < 0 ? "数据源中没有此字段" : !selection?.row ? "待取值" : selection.row.values[position] || "字段为空，请核对";
+    return [address, { key, label: selection?.meta.fields[position]?.label, value }];
+  })) : undefined;
   function filled(sheet: SheetView) {
     const values = { ...draft?.edits[sheet.name] },
       missing: string[] = [];
@@ -230,7 +257,7 @@ export default function TemplateWorkbench() {
           </label>
         )}
         {view && draft && (
-          <>
+          <div>
             <p>
               {draft.name}　
               <label>
@@ -238,9 +265,8 @@ export default function TemplateWorkbench() {
                 <select
                   value={index}
                   onChange={(event) => {
-                    if (!edit || window.confirm("放弃未应用的文字？")) {
+                    if (leaveCell()) {
                       setIndex(Number(event.target.value));
-                      setEdit(undefined);
                     }
                   }}
                 >
@@ -252,37 +278,38 @@ export default function TemplateWorkbench() {
                 </select>
               </label>
             </p>
-            <button type="button" onClick={() => setCompare(!compare)}>
-              {compare ? "全宽编辑草稿" : "返回原件对照"}
+            <button type="button" onClick={() => leaveCell() && setPreviewMode(compare ? "draft" : "compare")}>
+              {compare ? "返回草稿预览" : "对照原件"}
+            </button>{" "}
+            <button type="button" aria-expanded={showBindings} onClick={() => leaveCell() && setPreviewMode(showBindings ? "draft" : "bindings")}>
+              {showBindings ? "收起绑定变量" : "绑定变量"}
             </button>
+            {showBindings && <section aria-label="绑定变量预览" style={{ overflowX: "auto" }}>
+              <h3>{view.name} · 已绑定 {bindings.length} 个单元格</h3>
+              {!bindings.length ? <p>当前工作表还没有已确认的绑定。点击草稿单元格，选择来源字段后点「确认字段绑定」。</p> : <>
+                <p>{!selection ? "请在下方「巡检数据源」导入数据并选择计划日期。" :
+                  `${selection.meta.name} · ${selection.date} · ${selection.row ? `任务 ${selection.row.code}` : selection.count ? `命中 ${selection.count} 条，请用任务编码筛选到一条再预览取值。` : "未找到记录，请核对。"}`}</p>
+              </>}
+            </section>}
             <div className={`template-preview${compare ? " comparing" : ""}`}>
-              {compare && <Sheet view={view} />}
               <Sheet
                 view={view}
+                label="模板草稿"
+                annotations={annotations}
                 edits={
-                  selection?.row ? filled(view).values : draft.edits[view.name]
+                  previewMode === "draft" && selection?.row ? filled(view).values : draft.edits[view.name]
                 }
-                onEdit={(address) => {
-                  if (!edit || window.confirm("放弃未应用的文字？")) {
-                    setEdit({
-                      address,
-                      text:
-                        draft.edits[view.name]?.[address] ??
-                        view.rows
-                          .flatMap((row) => row.cells)
-                          .find((cell) => cell.address === address)?.text ??
-                        "",
-                    });
-                    setBinding(draft.bindings?.[view.name]?.[address] || "");
-                  }
-                }}
+                onEdit={previewMode === "draft" ? undefined : selectCell}
               />
+              {compare && <Sheet view={view} label="原件" onEdit={selectCell} />}
             </div>
-            {edit && (
+            {edit && compare && (
               <div>
                 <label>
                   {edit.address} · 单元格文字{" "}
                   <textarea
+                    key={edit.address}
+                    autoFocus
                     aria-label="单元格文字"
                     value={edit.text}
                     onChange={(event) =>
@@ -310,9 +337,13 @@ export default function TemplateWorkbench() {
                   应用文字
                 </button>{" "}
                 <button onClick={() => setEdit(undefined)}>取消</button>
-                {selection && (
+              </div>
+            )}
+            {edit && showBindings && (
+              <div>
+                {selection ? (
                   <>
-                    <label htmlFor="binding-source-field">绑定来源字段</label>
+                    <label htmlFor="binding-source-field">{edit.address} · 绑定来源字段</label>
                     <Select
                       key={`${view.name}:${edit.address}`}
                       id="binding-source-field"
@@ -335,13 +366,6 @@ export default function TemplateWorkbench() {
                         else delete fields[edit.address];
                         setDraft({
                           ...draft,
-                          edits: {
-                            ...draft.edits,
-                            [view.name]: {
-                              ...draft.edits[view.name],
-                              [edit.address]: edit.text,
-                            },
-                          },
                           bindings: { ...draft.bindings, [view.name]: fields },
                         });
                         setDirty(true);
@@ -352,7 +376,8 @@ export default function TemplateWorkbench() {
                       确认字段绑定
                     </button>
                   </>
-                )}
+                ) : <p>请先在下方导入巡检数据并选择计划日期，再绑定来源字段。</p>}
+                <button onClick={() => setEdit(undefined)}>取消</button>
               </div>
             )}
             <button
@@ -368,7 +393,7 @@ export default function TemplateWorkbench() {
             >
               保存模板
             </button>
-          </>
+          </div>
         )}
       </fieldset>
       <p role="status">{busy ? "正在读取或保存模板…" : notice}</p>
