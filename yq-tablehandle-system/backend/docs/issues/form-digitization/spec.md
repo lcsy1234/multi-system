@@ -1,6 +1,8 @@
 # 工厂表单电子化｜从原件到可核对的报表
 
-验收草案 · 待确认验收入口后发布至本地 issue tracker。
+Status: ready-for-agent
+
+实施顺序见[任务索引](README.md)。
 
 ## Problem Statement
 
