@@ -59,10 +59,15 @@ test("巡检导入一次，按计划日期查数；空日期不冒用历史数�
         fileURLToPath(new URL("../../../计量器具查核表.xlsx", import.meta.url)),
       );
     await page.getByRole("button", { name: "编辑 D6", exact: true }).click();
-    await page.getByLabel("绑定来源字段").selectOption("exec_value");
+    const binding = page.getByRole("combobox", { name: "绑定来源字段" });
+    await binding.fill("不存在的字段");
+    await page.getByText("没有匹配的字段").waitFor();
+    await binding.fill("实测");
+    await binding.press("Enter");
     await page.getByRole("button", { name: "确认字段绑定" }).click();
     await page.getByRole("button", { name: "编辑 D7", exact: true }).click();
-    await page.getByLabel("绑定来源字段").selectOption("is_on_time");
+    await binding.fill("ON_TIME");
+    await binding.press("Enter");
     await page.getByRole("button", { name: "确认字段绑定" }).click();
     await page.getByRole("button", { name: "保存模板", exact: true }).click();
     assert.equal(

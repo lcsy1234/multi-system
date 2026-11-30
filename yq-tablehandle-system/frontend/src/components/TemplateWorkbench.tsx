@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { Select } from "antd";
 import { openSheets, type SheetView } from "./templateSheet";
 import {
   listDrafts,
@@ -278,7 +279,7 @@ export default function TemplateWorkbench() {
               />
             </div>
             {edit && (
-              <p>
+              <div>
                 <label>
                   {edit.address} · 单元格文字{" "}
                   <textarea
@@ -311,20 +312,22 @@ export default function TemplateWorkbench() {
                 <button onClick={() => setEdit(undefined)}>取消</button>
                 {selection && (
                   <>
-                    <label>
-                      绑定来源字段{" "}
-                      <select
-                        value={binding}
-                        onChange={(event) => setBinding(event.target.value)}
-                      >
-                        <option value="">不绑定</option>
-                        {selection.meta.fields.map((field) => (
-                          <option key={field.key} value={field.key}>
-                            {field.label} · {field.key}
-                          </option>
-                        ))}
-                      </select>
-                    </label>
+                    <label htmlFor="binding-source-field">绑定来源字段</label>
+                    <Select
+                      key={`${view.name}:${edit.address}`}
+                      id="binding-source-field"
+                      style={{ width: "100%" }}
+                      showSearch
+                      disabled={busy}
+                      value={binding}
+                      onChange={setBinding}
+                      filterOption={(query, option) => (option?.label ?? "").toLowerCase().includes(query.trim().toLowerCase())}
+                      notFoundContent="没有匹配的字段"
+                      options={[
+                        { value: "", label: "不绑定" },
+                        ...selection.meta.fields.map(field => ({ value: field.key, label: `${field.label} · ${field.key}` })),
+                      ]}
+                    />
                     <button
                       onClick={() => {
                         const fields = { ...draft.bindings?.[view.name] };
@@ -350,7 +353,7 @@ export default function TemplateWorkbench() {
                     </button>
                   </>
                 )}
-              </p>
+              </div>
             )}
             <button
               disabled={!!edit || !dirty}
