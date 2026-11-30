@@ -2,12 +2,12 @@ import { lazy, Suspense, useEffect, useState } from "react";
 import { render } from "react-dom";
 import { Drawer, Menu } from "antd";
 import "./assets/style/global.less";
-import ReportPage from "./components/Report";
+import ReportPage from "./pages/report";
 import { JsonConverter } from "./JsonConverter";
 import { ShrimpConverter } from "./ShrimpConverter";
 import ScriptManager from "./pages/script-manager";
 
-const TemplateWorkbench = lazy(() => import("./components/TemplateWorkbench"));
+const TemplateWorkbench = lazy(() => import("./component/inspection/TemplateWorkbench"));
 const localWorkbench = !("__pangu" in window) && ["localhost", "127.0.0.1", "[::1]"].includes(location.hostname);
 const menuItems = [
   { key: "reports", label: "智能填报", children: [

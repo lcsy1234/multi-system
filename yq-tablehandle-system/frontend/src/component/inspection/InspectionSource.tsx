@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
-import { AutoComplete } from "antd";
-import ImportWorker from "./inspection.worker.ts?worker&inline";
+import styles from "./InspectionSource.module.less";
+import { AutoComplete, Button, Input } from "antd";
+import ImportWorker from "../../workers/inspection.worker.ts?worker&inline";
 import {
   currentSource,
   displayValue, executionField, isTimeField, periodBounds,
@@ -10,13 +11,9 @@ import {
   type InspectionPeriod,
   type InspectionRecord,
   type SourceMeta,
-} from "./inspectionStore";
+} from "../../services/inspectionStore";
 
-export type SourceSelection = {
-  meta: SourceMeta;
-  row?: InspectionRecord;
-  count: number;
-};
+import type { SourceSelection } from "../../types/sourceSelection";
 
 function periodOptions() {
   return (["不限", "当天", "本周", "本月", "本年"] as const).map(period => {
@@ -185,18 +182,18 @@ export default function InspectionSource({
                 {available.filter(field => field.key === key || !filterFields.includes(field.key)).map(field => <option key={field.key} value={field.key}>{field.label} · {field.key}</option>)}
               </select></label>
               <div><label htmlFor={`inspection-value-${index}`}>筛选值 {index + 1}</label>
-                {isTimeField(key) ? <select id={`inspection-value-${index}`} value={values[key] || "不限"} onChange={event => setValues({ ...values, [key]: event.target.value })}>{periodOptions()}</select> : <AutoComplete id={`inspection-value-${index}`} style={{ width: 260, maxWidth: "100%" }} allowClear showArrow
+                {isTimeField(key) ? <select id={`inspection-value-${index}`} value={values[key] || "不限"} onChange={event => setValues({ ...values, [key]: event.target.value })}>{periodOptions()}</select> : <AutoComplete id={`inspection-value-${index}`} className={styles.filterValue} allowClear showArrow
                   placeholder="请选择，或输入名称 / 编码" value={values[key] ?? ""} onFocus={() => setSearch("")}
                   onSearch={setSearch} onChange={value => setValues(previous => ({ ...previous, [key]: value }))}
                   options={(choices[key] ?? []).filter(option => option.label.toLowerCase().includes(search.trim().toLowerCase())).slice(0, 200)}
                   notFoundContent={choices[key] ? "暂无匹配选项，可手填完整值" : "正在读取候选值…"} />}
               </div>
-              <button type="button" onClick={() => replaceFilter(key)}>移除筛选项 {index + 1}</button>
+              <Button htmlType="button" onClick={() => replaceFilter(key)}>移除筛选项 {index + 1}</Button>
             </div>)}
-            <button type="button" disabled={!templateId || !nextField} onClick={() => nextField && onFiltersChange([...filterFields, nextField.key])}>添加筛选项</button>
+            <Button htmlType="button" disabled={!templateId || !nextField} onClick={() => nextField && onFiltersChange([...filterFields, nextField.key])}>添加筛选项</Button>
           </section>
           <label>搜索预览记录
-            <input type="search" value={keyword} onChange={event => setKeyword(event.target.value)} placeholder="输入任务编码或任务名称，支持部分匹配" />
+            <Input type="search" value={keyword} onChange={event => setKeyword(event.target.value)} placeholder="输入任务编码或任务名称，支持部分匹配" />
           </label>
           {result?.count === 0 && (
             <p>
@@ -230,16 +227,16 @@ export default function InspectionSource({
                 </select>
               </label>
               {result.count > 1 && record && <div>
-                <button type="button" disabled={confirmed === record.code} onClick={() => {
+                <Button htmlType="button" disabled={confirmed === record.code} onClick={() => {
                   setConfirmed(record.code);
                   onSelection({ meta: source, count: result.count, row: record });
-                }}>选用这条记录</button>
+                }}>选用这条记录</Button>
                 {confirmed && <span role="status"> 本次报表使用：{confirmed}</span>}
               </div>}
               <details>
                 <summary>已绑定变量与当前记录值</summary>
                 {!previewBindings.length ? <p>当前模板尚未绑定变量。</p> :
-                <div style={{ maxHeight: 240, overflow: "auto" }}>
+                <div className={styles.previewScroll}>
                   <table aria-label="巡检字段对照">
                     <thead>
                       <tr>

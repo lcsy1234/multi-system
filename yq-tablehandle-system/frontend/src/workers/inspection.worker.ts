@@ -9,7 +9,7 @@ import {
   type InspectionRecord,
   type SourceField,
   type SourceMeta,
-} from "./inspectionStore";
+} from "../services/inspectionStore";
 
 async function importInspection(file: File) {
   if (file.size > 100 * 1024 * 1024) throw Error("巡检导出文件超过 100 MB");
