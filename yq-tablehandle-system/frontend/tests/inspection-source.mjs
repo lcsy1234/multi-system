@@ -23,12 +23,14 @@ test("巡检导入一次，默认跨日期查数；仅应用手动添加的筛�
       ["T-001", "2025-10-30 08:00:00", "压力检查", "0", "1", "2", "小时", "2025-11-02 08:00:00"],
       ["T-002", "2025-10-31 09:00:00", "压力检查", "17", "0", "3", "天", "2025-11-03 09:00:00"],
     ];
-    const data = rows
+    const encodeRows = records => records
       .map(
         (row, index) =>
           `<row>${row.map((value, column) => `<c r="${String.fromCharCode(65 + column)}${index + 1}" t="inlineStr"><is><t>${value}</t></is></c>`).join("")}</row>`,
       )
       .join("");
+    const data = encodeRows(rows);
+    const importRows = async (records) => {
     await page.getByLabel("导入巡检数据文件").setInputFiles({
       name: "inspection.xlsx",
       mimeType: "application/octet-stream",
@@ -38,11 +40,13 @@ test("巡检导入一次，默认跨日期查数；仅应用手动添加的筛�
             '<workbook><sheets><sheet name="ads_inspection_task_detail"/></sheets></workbook>',
           ),
           "xl/worksheets/sheet1.xml": strToU8(
-            `<worksheet><sheetData>${data}</sheetData></worksheet>`,
+            `<worksheet><sheetData>${encodeRows(records)}</sheetData></worksheet>`,
           ),
         }),
       ),
     });
+    };
+    await importRows(rows);
     await page.getByText("已导入 2 条巡检记录", { exact: true }).waitFor();
     await page.reload();
     await page.getByText("已导入 2 条巡检记录", { exact: true }).waitFor();
@@ -108,7 +112,7 @@ test("巡检导入一次，默认跨日期查数；仅应用手动添加的筛�
     );
     await page.getByRole("button", { name: "选用这条记录" }).click();
     await firstBinding.getByText("取值：0", { exact: true }).waitFor();
-    await page.getByLabel("预览记录").selectOption({label:"T-002"});
+    await page.getByLabel("预览记录", {exact:true}).selectOption({label:"T-002 · 压力检查"});
     await measured.getByText("17", {exact:true}).waitFor();
     assert.equal(await page.getByRole("button", {name:"生成本次报表"}).isDisabled(), true);
     await page.getByRole("button", { name: "选用这条记录" }).click();
@@ -226,6 +230,22 @@ test("巡检导入一次，默认跨日期查数；仅应用手动添加的筛�
     await page.getByLabel("筛选值 1").fill("T-002");
     await page.getByRole("button", { name: "生成本次报表" }).click();
     await report.locator('[data-address="D6"]').getByText("51小时", { exact: true }).waitFor();
+    const search = page.getByLabel("搜索预览记录");
+    await search.fill("t-001");
+    await page.getByText(/当前筛选范围内没有匹配/).waitFor();
+    await page.getByLabel("筛选值 1").fill("");
+    await page.getByText("命中 1 条。", {exact:true}).waitFor();
+    assert.match(await page.getByLabel("预览记录",{exact:true}).innerText(), /T-001/);
+    await search.fill("压力");
+    await page.getByText(/^命中 2 条。/).waitFor();
+    await search.fill("");
+    await importRows([rows[0], ...Array.from({length:25}, (_, index) => [`R-${String(index + 1).padStart(3, "0")}`, ...rows[1].slice(1)])]);
+    await page.getByText(/^命中 25 条。/).waitFor();
+    const candidates = page.getByLabel("预览记录", {exact:true});
+    assert.equal(await candidates.locator("option").count(), 20);
+    await search.fill("r-025");
+    await page.getByText("命中 1 条。", {exact:true}).waitFor();
+    assert.match(await candidates.innerText(), /R-025/);
   } finally {
     await browser.close();
   }

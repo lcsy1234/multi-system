@@ -148,14 +148,16 @@ export function periodBounds(period: InspectionPeriod) {
   return [start, end].map(day => day.toISOString().slice(0, 10));
 }
 
-export async function inspectRecords(source: SourceMeta, period: InspectionPeriod, keys: string[], values: Record<string, string>, signal: AbortSignal) {
+export async function inspectRecords(source: SourceMeta, period: InspectionPeriod, keys: string[], values: Record<string, string>, signal: AbortSignal, keyword = "") {
   const db = await inspectionDB();
   try {
     if (signal.aborted) throw new Error("查询已取消");
     const filters = keys.filter(key => values[key] && (!isTimeField(key) || values[key] !== "不限")).map(key => ({ key, value: values[key] }));
     if (period !== "不限") filters.push({key: executionField, value: period});
     const columns = filters.map(({key,value}) => ({ value, index: source.fields.findIndex(field => field.key === key), bounds: isTimeField(key) ? periodBounds(value as InspectionPeriod) : undefined }));
-    if (!columns.length) {
+    const query = keyword.trim().toLowerCase();
+    const nameIndex = source.fields.findIndex(field => field.key === "task_name");
+    if (!columns.length && !query) {
       const tx = db.transaction("records");
       const store = tx.objectStore("records");
       const range = sourceRange(source.id);
@@ -173,6 +175,7 @@ export async function inspectRecords(source: SourceMeta, period: InspectionPerio
       await committed(tx);
       const batch: InspectionRecord[] = page.result;
       for (const record of batch) {
+        if (query && !record.code.toLowerCase().includes(query) && !record.values[nameIndex]?.toLowerCase().includes(query)) continue;
         if (columns.every(({ value, index, bounds }) => {
           const raw = record.values[index];
           if (!bounds) return raw === value;

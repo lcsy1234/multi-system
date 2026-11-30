@@ -41,6 +41,7 @@ export default function InspectionSource({
   const [period, setPeriod] = useState<InspectionPeriod>("不限");
   const [choices, setChoices] = useState<Record<string, FilterChoice[]>>({});
   const [search, setSearch] = useState("");
+  const [keyword, setKeyword] = useState("");
   const [source, setSource] = useState<SourceMeta>(),
     [progress, setProgress] = useState<number>(),
     [error, setError] = useState("");
@@ -51,7 +52,7 @@ export default function InspectionSource({
     [sample, setSample] = useState(0);
   const [confirmed, setConfirmed] = useState("");
   const activeWorker = useRef<Worker>();
-  useEffect(() => { setValues({}); setPeriod("不限"); }, [templateId, source?.id]);
+  useEffect(() => { setValues({}); setPeriod("不限"); setKeyword(""); }, [templateId, source?.id]);
   useEffect(() => {
     setChoices({});
     const categorical = filterFields.filter(key => !isTimeField(key));
@@ -85,7 +86,7 @@ export default function InspectionSource({
     const controller = new AbortController();
     const timer = window.setTimeout(() => {
       if (!source || progress !== undefined) return;
-      inspectRecords(source, period, filterFields, values, controller.signal)
+      inspectRecords(source, period, filterFields, values, controller.signal, keyword)
         .then((next) => {
           if (live) {
             setResult(next);
@@ -99,13 +100,13 @@ export default function InspectionSource({
         .catch(() => {
           if (live) setError("无法读取巡检记录，请重试");
         });
-    }, filterFields.length ? 150 : 0);
+    }, filterFields.length || keyword ? 150 : 0);
     return () => {
       live = false;
       clearTimeout(timer);
       controller.abort();
     };
-  }, [source, period, progress, onSelection, filterFields, values]);
+  }, [source, period, progress, onSelection, filterFields, values, keyword]);
   function importFile(file: File) {
     setProgress(0);
     setError("");
@@ -132,6 +133,7 @@ export default function InspectionSource({
     worker.postMessage(file);
   }
   const record = result?.rows[sample];
+  const taskNameIndex = source?.fields.findIndex(field => field.key === "task_name") ?? -1;
   const available = source?.fields.filter(field => boundKeys.has(field.key)) ?? [];
   const unused = available.filter(field => !filterFields.includes(field.key));
   const nextField = unused.find(field => !isTimeField(field.key) && field.key !== "task_code") ?? unused[0];
@@ -193,9 +195,12 @@ export default function InspectionSource({
             </div>)}
             <button type="button" disabled={!templateId || !nextField} onClick={() => nextField && onFiltersChange([...filterFields, nextField.key])}>添加筛选项</button>
           </section>
+          <label>搜索预览记录
+            <input type="search" value={keyword} onChange={event => setKeyword(event.target.value)} placeholder="输入任务编码或任务名称，支持部分匹配" />
+          </label>
           {result?.count === 0 && (
             <p>
-              未找到记录，请核对筛选条件。
+              {keyword.trim() ? "当前筛选范围内没有匹配的预览记录，请更换关键词或清空搜索。" : "未找到记录，请核对筛选条件。"}
             </p>
           )}
           {result && result.count > 0 && (
@@ -209,6 +214,7 @@ export default function InspectionSource({
               <label>
                 预览记录{" "}
                 <select
+                  aria-label="预览记录"
                   value={sample}
                   onChange={(event) => {
                     setSample(Number(event.target.value));
@@ -218,7 +224,7 @@ export default function InspectionSource({
                 >
                   {result.rows.map((row, index) => (
                     <option key={row.code} value={index}>
-                      {row.code}
+                      {row.code}{row.values[taskNameIndex] && ` · ${row.values[taskNameIndex]}`}
                     </option>
                   ))}
                 </select>
