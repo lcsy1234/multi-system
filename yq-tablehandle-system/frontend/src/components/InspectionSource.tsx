@@ -147,9 +147,9 @@ export default function InspectionSource({
   }
   return (
     <section aria-label="巡检数据源">
-      <h3>巡检数据源</h3>
-      <p>仅在本浏览器处理，不发送给 AI。再次成功导入会替换旧数据。</p>
-      <label>
+      <h2><small aria-hidden="true">02</small>巡检数据源</h2>
+      <p className="desk-caption">记录仅在本机处理，重新导入会替换旧数据。</p>
+      <label className="desk-upload">
         导入巡检数据文件{" "}
         <input
           type="file"
@@ -236,7 +236,7 @@ export default function InspectionSource({
                 }}>选用这条记录</button>
                 {confirmed && <span role="status"> 本次报表使用：{confirmed}</span>}
               </div>}
-              <details open>
+              <details>
                 <summary>已绑定变量与当前记录值</summary>
                 {!previewBindings.length ? <p>当前模板尚未绑定变量。</p> :
                 <div style={{ maxHeight: 240, overflow: "auto" }}>

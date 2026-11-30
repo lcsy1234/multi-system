@@ -67,6 +67,7 @@ function styleList(xml: Document | undefined) {
       horizontal = attr(alignment, "horizontal"),
       vertical = attr(alignment, "vertical");
     const style: CSSProperties = {
+      whiteSpace: ["1", "true"].includes(attr(alignment, "wrapText")) ? "pre-wrap" : "pre",
       fontFamily: attr(first(font, "name"), "val") || undefined,
       fontSize: attr(first(font, "sz"), "val")
         ? attr(first(font, "sz"), "val") + "pt"
@@ -113,6 +114,8 @@ export type SheetView = {
   path: string;
   name: string;
   widths: number[];
+  defaultWidth: number;
+  lastColumn: string;
   rows: { height: number; cells: ViewCell[] }[];
 };
 
@@ -224,9 +227,8 @@ function sheetView(
   const defaults = elements(xml, "sheetFormatPr")[0];
   budget.remaining -= height * width;
   if (budget.remaining < 0) throw Error("模板所有工作表合计超过 24000 格");
-  const widths = Array<number>(width).fill(
-    numeric(defaults, "defaultColWidth", 9) * 7 + 5,
-  );
+  const defaultWidth = numeric(defaults, "defaultColWidth", 9) * 7 + 5;
+  const widths = Array<number>(width).fill(defaultWidth);
   for (const col of elements(xml, "col"))
     for (
       let pos = Math.max(1, numeric(col, "min", 1));
@@ -238,6 +240,8 @@ function sheetView(
     path,
     name,
     widths,
+    defaultWidth,
+    lastColumn: colName(width),
     rows: Array.from({ length: height }, (_, position) => {
       const row = position + 1;
       return {

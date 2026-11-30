@@ -48,6 +48,7 @@ test("班长校对真实查核表、保存重开，原件保持不变", async ()
     await page.getByRole("button", { name: "保存模板", exact: true }).click();
     await page.getByText("已保存到本浏览器", { exact: true }).waitFor();
     await page.reload();
+    await page.locator('summary').filter({hasText: '模板校对'}).click();
     await draft.getByText("问题记录", { exact: true }).waitFor();
     assert.equal(await original.count(), 0);
     await page.getByRole("button", { name: "对照原件" }).click();

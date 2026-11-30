@@ -3,7 +3,8 @@ import { RequestContext } from "../service";
 import { displayValue, executionField, sourceDay } from "./inspectionStore";
 import { FETCH_URLS } from "../config.url.tablehandle";
 import { compileFormula } from "./bindingFormula";
-import { Select } from "antd";
+import styles from "./inspectionDesk.module.less";
+import { Button, Select } from "antd";
 import { bindingTargets, exportWorkbook, openSheets, templateFieldName, type SheetView } from "./templateSheet";
 import {
   listDrafts,
@@ -18,6 +19,7 @@ function Sheet({
   view,
   edits,
   annotations,
+  onUnbind,
   onEdit,
   renderEditor,
   canEdit,
@@ -26,11 +28,28 @@ function Sheet({
   view: SheetView;
   edits?: Record<string, string>;
   annotations?: Record<string, { key: string; label?: string; value?: string }>;
+  onUnbind?: (address: string) => void;
   onEdit?: (address: string, text: string) => void;
-  renderEditor?: (address: string) => ReactNode;
+  renderEditor?: (address: string, originalText: string) => ReactNode;
   canEdit?: (address: string, originalText: string) => boolean;
   label?: string;
 }) {
+  const extension = useMemo(() => {
+    const measure = document.createElement("canvas").getContext("2d");
+    const spans = new Map<string, number>();
+    let columns = 0;
+    view.rows.forEach((row, index) => {
+      const cell = row.cells[row.cells.length - 1];
+      if (!measure || !cell || cell.address !== `${view.lastColumn}${index + 1}` || cell.colSpan || cell.style.whiteSpace !== "pre" || cell.style.textAlign !== "left" || annotations?.[cell.address]) return;
+      const text = edits?.[cell.address] ?? cell.text;
+      if (!text) return;
+      measure.font = `${cell.style.fontStyle || "normal"} ${cell.style.fontWeight || 400} ${cell.style.fontSize || "13px"} ${cell.style.fontFamily || "sans-serif"}`;
+      const extra = Math.min(32, Math.ceil((measure.measureText(text).width + 8 - view.widths[view.widths.length - 1]) / view.defaultWidth));
+      if (extra > 0) { spans.set(cell.address, extra); columns = Math.max(columns, extra); }
+    });
+    return { spans, columns };
+  }, [view, edits, annotations]);
+  const widths = [...view.widths, ...Array<number>(extension.columns).fill(view.defaultWidth)];
   return (
     <div style={{ minWidth: 0 }}>
       <h3>{label}</h3>
@@ -39,23 +58,26 @@ function Sheet({
           aria-label={label}
           style={{
             tableLayout: "fixed",
+            background: "white",
+            color: "#171717",
             borderCollapse: "collapse",
-            width: view.widths.reduce((sum, width) => sum + width, 0),
+            width: widths.reduce((sum, width) => sum + width, 0),
           }}
         >
           <colgroup>
-            {view.widths.map((width, index) => (
+            {widths.map((width, index) => (
               <col key={index} style={{ width }} />
             ))}
           </colgroup>
           <tbody>
             {view.rows.map((row, index) => (
               <tr key={index} style={{ height: `${row.height}pt` }}>
-                {row.cells.map((cell) => {
+                {row.cells.map((cell, position) => {
                   const text = edits?.[cell.address] ?? cell.text;
                   const note = annotations?.[cell.address];
                   const editable = onEdit && !cell.formula && (!canEdit || canEdit(cell.address, cell.text));
-                  const editor = renderEditor?.(cell.address);
+                  const editor = !cell.formula && renderEditor?.(cell.address, cell.text);
+                  const spill = !!text && cell.style.whiteSpace === "pre" && !editor && !note && !cell.colSpan && cell.style.textAlign === "left" && position === row.cells.length - 1;
                   return (
                     <td
                       key={cell.address}
@@ -65,10 +87,12 @@ function Sheet({
                         whiteSpace: "pre-wrap",
                         overflowWrap: "anywhere",
                         border: "1px solid #dce3de",
+                        padding: "0 3px",
                         ...cell.style,
+                        overflow: spill || editor || note ? "visible" : "hidden",
                       }}
                       rowSpan={cell.rowSpan}
-                      colSpan={cell.colSpan}
+                      colSpan={cell.colSpan ?? (extension.spans.get(cell.address) ?? 0) + 1}
                     >
                       {editor || (editable ? (
                         <button
@@ -86,7 +110,7 @@ function Sheet({
                             minHeight: "1.4em",
                           }}
                         >
-                          {text}
+                          <span style={spill ? { display: "inline-block", width: "max-content" } : undefined}>{text}</span>
                         </button>
                       ) : (
                         text
@@ -94,11 +118,16 @@ function Sheet({
                       {note && <div className="cell-binding">
                         <strong>已绑定{note.label && ` · ${note.label}`}</strong>
                         <code>{note.key}</code>
+                        {onUnbind && <Button className="unbind-cell" type="text" size="small" title="取消绑定" aria-label={`取消绑定 ${cell.address}`} onClick={event => {
+                          event.stopPropagation();
+                          onUnbind(cell.address);
+                        }}>×</Button>}
                         {note.value !== undefined && <span>取值：{note.value}</span>}
                       </div>}
                     </td>
                   );
                 })}
+                {Array.from({ length: extension.columns - (extension.spans.get(`${view.lastColumn}${index + 1}`) ?? 0) }, (_, column) => <td key={`grid-${column}`} aria-hidden="true" style={{ border: "1px solid #dce3de", padding: 0 }} />)}
               </tr>
             ))}
           </tbody>
@@ -117,11 +146,33 @@ type GeneratedReport = {
 function ReportEditor({ report, initialIndex }: { report: GeneratedReport; initialIndex: number }) {
   const [index, setIndex] = useState(initialIndex);
   const [changes, setChanges] = useState<Record<string, Record<string, string>>>({});
+  const [manualInputs, setManualInputs] = useState<Record<string, string[]>>({});
   const [edit, setEdit] = useState<{ address: string; text: string }>();
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const sheet = report.sheets[index];
   const values = { ...report.values[sheet.name], ...changes[sheet.name] };
+  function manualFields(address: string, originalText: string) {
+    const template = report.values[sheet.name][address] ?? originalText;
+    if (!/^(?:\s*(?:记录人|复核人?|审核人?|填写人|签名|日期)\s*[:：]\s*(?:年\s*月\s*日\s*)?)+$/u.test(template)) return null;
+    const fields = Array.from(template.matchAll(/(记录人|复核人?|审核人?|填写人|签名|日期)(\s*[:：])(\s*)(年\s*月\s*日)?/gu));
+    const key = JSON.stringify([sheet.name, address]);
+    const current = manualInputs[key] ?? fields.map(() => "");
+    return <span>{fields.map((field, position) => <label key={position} style={{display:"inline-flex", alignItems:"center", marginRight:16}}>
+      {field[1]}{field[2]}<input aria-label={field[1]} type={field[1] === "日期" ? "date" : "text"} style={{width: field[1] === "日期" ? "10em" : "7em"}} value={current[position]} onChange={event => {
+        const next = current.map((value, index) => index === position ? event.target.value : value);
+        setManualInputs(previous => ({...previous, [key]:next}));
+        let text = template;
+        for (let index = fields.length - 1; index >= 0; index--) {
+          const match = fields[index], input = next[index];
+          if (!input || match.index === undefined) continue;
+          const formatted = match[4] ? input.replace(/^(\d+)-(\d+)-(\d+)$/, "$1年$2月$3日") : input;
+          text = text.slice(0, match.index) + match[1] + match[2] + formatted + match[3] + text.slice(match.index + match[0].length);
+        }
+        setChanges(previous => ({...previous, [sheet.name]: {...previous[sheet.name], [address]:text}}));
+      }} />
+    </label>)}</span>;
+  }
   const missing = report.missing.filter(item => !Object.entries(changes).some(([name, cells]) => Object.entries(cells).some(([address, value]) => value.trim() && (item === `${name} ${address}` || item.startsWith(`${name} ${address}（`)))));
   async function download() {
     setSaving(true); setError("");
@@ -142,11 +193,11 @@ function ReportEditor({ report, initialIndex }: { report: GeneratedReport; initi
     <button type="button" disabled={!!edit || saving} onClick={download}>{saving ? "正在导出…" : "下载完整 Excel"}</button>
     {error && <p role="alert">{error}</p>}
     <Sheet label="本次报表" view={sheet} edits={values} canEdit={(address, text) => (!edit || edit.address === address) && (!text.trim() || report.writable[sheet.name].has(address))}
-      onEdit={(address, text) => setEdit({address, text})} renderEditor={address => edit?.address === address && edit && <div>
+      onEdit={(address, text) => setEdit({address, text})} renderEditor={(address, originalText) => manualFields(address, originalText) || (edit?.address === address && edit && <div>
         <textarea autoFocus aria-label={`报表 ${address} 的值`} value={edit.text} onChange={event => setEdit({...edit, text: event.target.value})} />
         <button type="button" onClick={() => { setChanges({...changes, [sheet.name]: {...changes[sheet.name], [address]: edit.text}}); setEdit(undefined); }}>确认修改</button>
         <button type="button" onClick={() => setEdit(undefined)}>取消修改</button>
-      </div>} />
+      </div>)} />
     {!!missing.length && <p role="status">以下字段未匹配或没有值，已留空：{missing.join("、")}</p>}
   </>;
 }
@@ -230,6 +281,14 @@ export default function TemplateWorkbench() {
     setFormula(typeof saved === "string" ? "" : saved.formula);
   }
   const bindings = Object.entries(draft?.bindings?.[view?.name] ?? {});
+  function unbindCell(address: string) {
+    if (!draft || !view || !leaveCell()) return;
+    const fields = { ...draft.bindings?.[view.name] };
+    delete fields[address];
+    setDraft({ ...draft, bindings: { ...draft.bindings, [view.name]: fields } });
+    setDirty(true);
+    setNotice(`${address} 已取消绑定，请保存模板`);
+  }
   function resolveBinding(item: CellBinding): { value?: string; error?: string; invalid?: boolean } {
     const position = (key: string) => selection?.meta.fields.findIndex(field => field.key === key) ?? -1;
     let parsed;
@@ -334,14 +393,12 @@ export default function TemplateWorkbench() {
     : !selection ? "请检查巡检数据文件，并等待筛选完成。"
     : !selection.row && selection.count > 1 ? `命中 ${selection.count} 条记录，请在预览记录下点「选用这条记录」。` : !selection.row ? "未命中巡检记录，无法生成 Excel。" : "";
   return (
-    <section className="card" aria-label="模板校对">
-      <h2>模板校对</h2>
-      <p>
-        上传空白 XLSX
-        表样，对照原件校对草稿文字。此版本的模板仅保存在当前浏览器。
-      </p>
-      <fieldset disabled={busy || generating} style={{ border: 0, padding: 0, minWidth: 0 }}>
-        <label>
+    <section className={styles.desk} aria-label="模板校对">
+      <section className="desk-panel">
+      <h2><small aria-hidden="true">01</small>报表模板</h2>
+      <p className="desk-caption">选择空白表样，校对后保存在当前浏览器。</p>
+      <fieldset disabled={busy || generating}>
+        <label className="desk-upload">
           导入 XLSX 原件{" "}
           <input
             type="file"
@@ -391,9 +448,8 @@ export default function TemplateWorkbench() {
           </label>
         )}
         {view && draft && (
-          <div>
-            <p>
-              {draft.name}　
+          <details className="desk-editor" key={draft.id} open={!draft.updated}>
+            <summary>模板校对 <span>{draft.name}</span></summary>
               <label>
                 工作表{" "}
                 <select
@@ -411,7 +467,6 @@ export default function TemplateWorkbench() {
                   ))}
                 </select>
               </label>
-            </p>
             <button type="button" onClick={() => leaveCell() && setPreviewMode(compare ? "draft" : "compare")}>
               {compare ? "返回草稿预览" : "对照原件"}
             </button>{" "}
@@ -430,6 +485,7 @@ export default function TemplateWorkbench() {
                 view={view}
                 label="模板草稿"
                 annotations={annotations}
+                onUnbind={unbindCell}
                 edits={draft.edits[view.name]}
                 onEdit={previewMode === "draft" ? undefined : selectCell}
               />
@@ -526,7 +582,9 @@ export default function TemplateWorkbench() {
                 <button onClick={() => setEdit(undefined)}>取消</button>
               </div>
             )}
-            <button
+          </details>
+        )}
+        {view && draft && <button
               disabled={!!edit || !dirty}
               onClick={() =>
                 void run(async () => {
@@ -538,12 +596,11 @@ export default function TemplateWorkbench() {
               }
             >
               保存模板
-            </button>
-          </div>
-        )}
+            </button>}
       </fieldset>
       <p role="status">{busy ? "正在读取或保存模板…" : notice}</p>
-      <fieldset disabled={busy || generating} style={{ border: 0, padding: 0, minWidth: 0 }}><InspectionSource onSelection={setSelection} previewBindings={previewBindings} boundKeys={boundKeys} filterFields={filterFields} templateId={draft?.id}
+      </section>
+      <fieldset className="desk-panel" disabled={busy || generating}><InspectionSource onSelection={setSelection} previewBindings={previewBindings} boundKeys={boundKeys} filterFields={filterFields} templateId={draft?.id}
         onFiltersChange={filterFields => {
           if (!draft) return;
           setDraft({ ...draft, filterFields });
@@ -551,7 +608,7 @@ export default function TemplateWorkbench() {
           setNotice("筛选项已调整，请保存模板");
         }} /></fieldset>
       {draft && (
-        <div>
+        <div className="desk-actions">
         <button
           disabled={!!generationBlocker}
           aria-describedby="generation-hint"
@@ -570,7 +627,7 @@ export default function TemplateWorkbench() {
         </div>
       )}
       {report && (
-        <section ref={resultPanel} aria-label="生成的完整报表">
+        <section className="desk-panel desk-result" ref={resultPanel} aria-label="生成的完整报表">
           <h3>本次报表 · {report.name}</h3>
           <ReportEditor key={report.url} report={report} initialIndex={reportIndex} />
         </section>

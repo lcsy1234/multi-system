@@ -59,6 +59,9 @@ test("巡检导入一次，默认跨日期查数；仅应用手动添加的筛�
       await period.selectOption(option);
       await page.getByText(new RegExp(`^命中 ${total} 条`)).waitFor();
     }
+    const bindingSummary = page.getByText("已绑定变量与当前记录值", {exact:true});
+    assert.equal(await page.getByText("当前模板尚未绑定变量。").isVisible(), false);
+    await bindingSummary.click();
     await page.getByText("当前模板尚未绑定变量。").waitFor();
     await page
       .getByLabel("导入 XLSX 原件")
@@ -73,6 +76,9 @@ test("巡检导入一次，默认跨日期查数；仅应用手动添加的筛�
     await page.getByRole("button", { name: "取消", exact: true }).click();
     await page.getByRole("button", { name: "编辑 D8", exact: true }).click();
     await page.getByLabel("单元格文字").fill("任务：{任务编码}");
+    await page.getByRole("button", { name: "应用文字", exact: true }).click();
+    await page.getByRole("button", { name: "编辑 D9", exact: true }).click();
+    await page.getByLabel("单元格文字").fill("记录人：      复核：      日期：   年  月  日");
     await page.getByRole("button", { name: "应用文字", exact: true }).click();
     await page.route("**/api/inspection-mapping", route => {
       const schema = route.request().postDataJSON();
@@ -90,6 +96,14 @@ test("巡检导入一次，默认跨日期查数；仅应用手动添加的筛�
     await binding.fill("实测");
     await binding.press("Enter");
     await page.getByRole("button", { name: "确认字段绑定" }).click();
+    const removeValue = page.getByRole("button", { name: "取消绑定 D6", exact: true });
+    await removeValue.click();
+    await page.getByText("D6 已取消绑定，请保存模板", { exact: true }).waitFor();
+    assert.equal(await removeValue.count(), 0);
+    await page.getByRole("button", { name: "编辑 D6", exact: true }).click();
+    await binding.fill("实测");
+    await binding.press("Enter");
+    await page.getByRole("button", { name: "确认字段绑定" }).click();
     await page.getByRole("button", { name: "编辑 D7", exact: true }).click();
     await binding.fill("ON_TIME");
     await binding.press("Enter");
@@ -97,8 +111,12 @@ test("巡检导入一次，默认跨日期查数；仅应用手动添加的筛�
     await page.getByRole("button", { name: "保存模板", exact: true }).click();
     const preview = page.getByRole("table", { name: "模板草稿" });
     const firstBinding = preview.locator('[data-address="D6"]');
-    const templateText = await firstBinding.getByRole("button").textContent();
+    const editFirst = firstBinding.getByRole("button", { name: "编辑 D6", exact: true });
+    const templateText = await editFirst.textContent();
     const boundTable = page.getByRole("table", {name:"巡检字段对照"});
+    if (!(await boundTable.isVisible())) await bindingSummary.click();
+    await boundTable.waitFor();
+    await boundTable.locator("tbody tr").nth(1).waitFor();
     assert.equal(await boundTable.locator("tbody tr").count(), 2);
     const measured = boundTable.getByRole("row").filter({hasText:"exec_value"});
     assert.equal(await measured.locator("td").nth(1).textContent(), "0");
@@ -157,7 +175,7 @@ test("巡检导入一次，默认跨日期查数；仅应用手动添加的筛�
     await page.getByRole("button", { name: "保存模板", exact: true }).click();
     await page.getByLabel("筛选值 1").fill("T-002");
     await firstBinding.getByText("取值：17", { exact: true }).waitFor();
-    assert.equal(await firstBinding.getByRole("button").textContent(), templateText);
+    assert.equal(await editFirst.textContent(), templateText);
     await preview.locator('[data-address="D7"]').getByText("取值：0", { exact: true }).waitFor();
     await page.getByRole("button", { name: "收起绑定变量" }).click();
     await page.getByRole("button", { name: "生成本次报表" }).click();
@@ -196,9 +214,13 @@ test("巡检导入一次，默认跨日期查数；仅应用手动添加的筛�
     assert.equal(await editReportCell.textContent(), "人工核对值");
     assert.equal(await firstBinding.textContent(), templateText);
     const editedDownload = page.waitForEvent("download");
+    await report.getByLabel("记录人", {exact:true}).fill("李青");
+    await report.getByLabel("复核", {exact:true}).fill("陈明");
+    await report.getByLabel("日期", {exact:true}).fill("2026-11-30");
     await exportReport.click();
     const editedParts = unzipSync(await readFile(await (await editedDownload).path()));
     assert.match(strFromU8(editedParts["xl/worksheets/sheet1.xml"]), /人工核对值/);
+    assert.match(strFromU8(editedParts["xl/worksheets/sheet1.xml"]), /记录人：李青\s+复核：陈明\s+日期：2026年11月30日/);
     assert.deepEqual(editedParts["xl/styles.xml"], original["xl/styles.xml"]);
     await page.getByLabel("筛选值 1").fill("T-not-in-file");
     await page.getByText("未找到记录，请核对筛选条件。").waitFor();

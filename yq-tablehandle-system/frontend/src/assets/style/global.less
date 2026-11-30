@@ -5,6 +5,10 @@ main:has(.template-preview) { max-width: none; }
 .template-preview { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; }
 .cell-binding { display: grid; gap: 2px; margin: 5px 0 2px; padding: 4px 6px; border-left: 3px solid #267963; border-radius: 3px; background: #eaf5f0; color: #194f40; font: normal 12px/1.4 sans-serif; text-align: left; white-space: normal; overflow-wrap: anywhere; }
 .template-preview.comparing { grid-template-columns: repeat(auto-fit, minmax(min(100%, 520px), 1fr)); }
+.cell-binding { position: relative; }
+.cell-binding:has(.unbind-cell) strong { padding-right: 16px; }
+.cell-binding button.unbind-cell { position: absolute; top: 1px; right: 1px; width: 18px; min-width: 0; height: 18px; padding: 0; border: 0; background: transparent; color: #50685f; font: 15px/18px sans-serif; }
+.cell-binding button.unbind-cell:hover { background: #d7e9df; color: #194f40; }
 .module-sidebar nav { position: sticky; top: 0; padding-top: 12px; }
 .nav-toggle { display: none; }
 @media (min-width: 761px) and (max-width: 976px) {
