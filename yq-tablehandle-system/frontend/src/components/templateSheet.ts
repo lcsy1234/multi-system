@@ -116,17 +116,38 @@ export type SheetView = {
   rows: { height: number; cells: ViewCell[] }[];
 };
 
-export function templateFieldName(sheet: SheetView, address: string, text: string, edits?: Record<string, string>) {
+export function bindingTargets(sheet: SheetView, addresses: string[], edits: Record<string, string> = {}) {
+  const cells = new Map(sheet.rows.flatMap(row => row.cells.map(cell => [cell.address, cell] as const)));
+  const targets = new Map<string, string>();
+  const writable = (address: string) => {
+    const cell = cells.get(address);
+    const text = edits[address] ?? cell?.text ?? "";
+    return cell && !cell.formula && (!text.trim() || /\{[^{}]+\}/.test(text));
+  };
+  for (const address of addresses) {
+    const cell = cells.get(address);
+    if (!cell || cell.formula) continue;
+    if (writable(address)) targets.set(address, address);
+    else {
+      const {row, col} = coords(address);
+      const below = colName(col) + (row + (cell.rowSpan ?? 1));
+      if (writable(below)) targets.set(address, below);
+    }
+  }
+  return targets;
+}
+
+export function templateFieldName(sheet: SheetView, address: string, text: string, edits?: Record<string, string>, preferHeading = false) {
   const caption = text.replace(/\{[^{}]+\}/g, "").trim().replace(/[：:]$/, "").trim();
   if (caption) return caption;
-  if (!text.trim()) return "空白单元格";
+  if (!text.trim() && !preferHeading) return "空白单元格";
   const { row, col } = coords(address);
   const above = sheet.rows[row - 2]?.cells.find(cell => {
     const start = coords(cell.address).col;
     return col >= start && col < start + (cell.colSpan ?? 1);
   });
   const heading = above && (edits?.[above.address] ?? above.text).trim();
-  return heading && !heading.includes("{") ? `${heading} ${text.trim()}` : text.trim();
+  return heading && !heading.includes("{") ? (preferHeading ? heading : `${heading} ${text.trim()}`) : text.trim() || "空白单元格";
 }
 
 function sheetView(

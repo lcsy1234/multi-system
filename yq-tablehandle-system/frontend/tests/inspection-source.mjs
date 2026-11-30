@@ -55,11 +55,7 @@ test("巡检导入一次，默认跨日期查数；仅应用手动添加的筛�
       await period.selectOption(option);
       await page.getByText(new RegExp(`^命中 ${total} 条`)).waitFor();
     }
-    await page.getByText("压力检查", { exact: true }).first().waitFor();
-    assert.match(
-      await page.getByRole("table", { name: "巡检字段对照" }).innerText(),
-      /exec_value\s+实测值\s+0/,
-    );
+    await page.getByText("当前模板尚未绑定变量。").waitFor();
     await page
       .getByLabel("导入 XLSX 原件")
       .setInputFiles(
@@ -98,6 +94,11 @@ test("巡检导入一次，默认跨日期查数；仅应用手动添加的筛�
     const preview = page.getByRole("table", { name: "模板草稿" });
     const firstBinding = preview.locator('[data-address="D6"]');
     const templateText = await firstBinding.getByRole("button").textContent();
+    const boundTable = page.getByRole("table", {name:"巡检字段对照"});
+    assert.equal(await boundTable.locator("tbody tr").count(), 2);
+    const measured = boundTable.getByRole("row").filter({hasText:"exec_value"});
+    assert.equal(await measured.locator("td").nth(1).textContent(), "0");
+    assert.match(await measured.locator("td").nth(2).textContent(), /查核问题点.*D6/);
     assert.match(await firstBinding.innerText(), /实测值\s+exec_value/);
     assert.equal(await firstBinding.getByText(/^取值：/).count(), 0);
     assert.equal(await page.getByRole("table", { name: "原件" }).getByText("exec_value").count(), 0);
@@ -108,6 +109,7 @@ test("巡检导入一次，默认跨日期查数；仅应用手动添加的筛�
     await page.getByRole("button", { name: "选用这条记录" }).click();
     await firstBinding.getByText("取值：0", { exact: true }).waitFor();
     await page.getByLabel("预览记录").selectOption({label:"T-002"});
+    await measured.getByText("17", {exact:true}).waitFor();
     assert.equal(await page.getByRole("button", {name:"生成本次报表"}).isDisabled(), true);
     await page.getByRole("button", { name: "选用这条记录" }).click();
     const pickedDownload = page.waitForEvent("download");

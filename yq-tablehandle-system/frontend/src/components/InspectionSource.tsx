@@ -3,7 +3,7 @@ import { AutoComplete } from "antd";
 import ImportWorker from "./inspection.worker.ts?worker&inline";
 import {
   currentSource,
-  executionField, isTimeField, periodBounds,
+  displayValue, executionField, isTimeField, periodBounds,
   inspectRecords,
   readFilterChoices,
   type FilterChoice,
@@ -28,10 +28,11 @@ function periodOptions() {
 
 export default function InspectionSource({
   onSelection,
-  boundKeys, filterFields, onFiltersChange, templateId,
+  boundKeys, previewBindings, filterFields, onFiltersChange, templateId,
 }: {
   onSelection: (selection?: SourceSelection) => void;
   boundKeys: Set<string>;
+  previewBindings: { key: string; field: string; location: string }[];
   filterFields: string[];
   onFiltersChange: (fields: string[]) => void;
   templateId?: string;
@@ -230,27 +231,29 @@ export default function InspectionSource({
                 {confirmed && <span role="status"> 本次报表使用：{confirmed}</span>}
               </div>}
               <details open>
-                <summary>字段说明与样例值</summary>
+                <summary>已绑定变量与当前记录值</summary>
+                {!previewBindings.length ? <p>当前模板尚未绑定变量。</p> :
                 <div style={{ maxHeight: 240, overflow: "auto" }}>
                   <table aria-label="巡检字段对照">
                     <thead>
                       <tr>
-                        <th>字段</th>
-                        <th>说明</th>
-                        <th>样例值</th>
+                        <th>已绑定变量</th>
+                        <th>当前记录值</th>
+                        <th>对应模板字段</th>
                       </tr>
                     </thead>
                     <tbody>
-                      {source.fields.map((field, index) => (
-                        <tr key={field.key}>
-                          <td>{field.key}</td>
-                          <td>{field.label}</td>
-                          <td>{record?.values[index] || "—"}</td>
+                      {previewBindings.map(({key, field, location}, index) => {
+                        const column = source.fields.findIndex(item => item.key === key);
+                        return <tr key={index}>
+                          <td>{source.fields[column]?.label} <code>{key}</code></td>
+                          <td>{column < 0 ? "来源字段不存在" : displayValue(key, record?.values[column] ?? "") || "—"}</td>
+                          <td>{field}（{location}）</td>
                         </tr>
-                      ))}
+                      })}
                     </tbody>
                   </table>
-                </div>
+                </div>}
               </details>
             </>
           )}

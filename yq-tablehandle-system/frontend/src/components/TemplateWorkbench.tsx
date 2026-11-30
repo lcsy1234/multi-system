@@ -1,10 +1,10 @@
 import { useContext, useEffect, useMemo, useRef, useState } from "react";
 import { RequestContext } from "../service";
-import { executionField, sourceDay } from "./inspectionStore";
+import { displayValue, executionField, sourceDay } from "./inspectionStore";
 import { FETCH_URLS } from "../config.url.tablehandle";
 import { compileFormula } from "./bindingFormula";
 import { Select } from "antd";
-import { exportWorkbook, openSheets, templateFieldName, type SheetView } from "./templateSheet";
+import { bindingTargets, exportWorkbook, openSheets, templateFieldName, type SheetView } from "./templateSheet";
 import {
   listDrafts,
   readDraft,
@@ -203,7 +203,7 @@ export default function TemplateWorkbench() {
     const read = (key: string) => {
       const value = row.values[position(key)];
       if (!value?.trim()) throw Error(`${key} 字段为空，请核对`);
-      return value;
+      return displayValue(key, value);
     };
     try { return { value: String(parsed ? parsed.evaluate(read) : read(item as string)) }; }
     catch (error) { return { error: (error as Error).message }; }
@@ -213,12 +213,28 @@ export default function TemplateWorkbench() {
     const resolved = resolveBinding(item);
     return [address, { key: typeof item === "string" ? item : item.formula, label: typeof item === "string" ? selection?.meta.fields.find(field => field.key === item)?.label : "公式", value: resolved.error ?? resolved.value }];
   })) : undefined;
+  const targets = useMemo(() => new Map(sheets.map(sheet => [sheet.name, bindingTargets(sheet, Object.keys(draft?.bindings?.[sheet.name] ?? {}), draft?.edits[sheet.name])])), [draft, sheets]);
+  const previewBindings = useMemo(() => sheets.flatMap(sheet => {
+    const fields = draft?.bindings?.[sheet.name] ?? {};
+    const edits = draft?.edits[sheet.name];
+    return sheet.rows.flatMap(row => row.cells.flatMap(cell => {
+      const item = fields[cell.address];
+      if (!item) return [];
+      const keys = typeof item === "string" ? [item] : compileFormula(item.formula).fields;
+      const label = templateFieldName(sheet, cell.address, edits?.[cell.address] ?? cell.text, edits, true);
+      const address = targets.get(sheet.name)?.get(cell.address) ?? cell.address;
+      return keys.map(key => ({key, field: label, location: `${sheet.name} · ${address}`}));
+    }));
+  }), [draft, sheets, targets]);
   function filled(sheet: SheetView) {
     const values = { ...draft?.edits[sheet.name] },
       missing: string[] = [];
-    for (const [address, field] of Object.entries(
+    for (const [bound, field] of Object.entries(
       draft?.bindings?.[sheet.name] || {},
     )) {
+      const address = targets.get(sheet.name)?.get(bound);
+      if (!address) { missing.push(`${sheet.name} ${bound}（没有可填写的目标格）`); continue; }
+      if (address !== bound && targets.get(sheet.name)?.get(address) === address) continue;
       const resolved = resolveBinding(field);
       const result = resolved.value ?? "";
       const template =
@@ -234,12 +250,14 @@ export default function TemplateWorkbench() {
     }
     return { values, missing };
   }
-  const slots = useMemo(() => sheets.flatMap(sheet => sheet.rows.flatMap(row => row.cells.flatMap(cell => {
-    if (cell.formula || draft?.bindings?.[sheet.name]?.[cell.address]) return [];
+  const slots = useMemo(() => sheets.flatMap(sheet => {
+    const assigned = new Set(targets.get(sheet.name)?.values());
+    return sheet.rows.flatMap(row => row.cells.flatMap(cell => {
+    if (cell.formula || assigned.has(cell.address)) return [];
     const text = draft?.edits[sheet.name]?.[cell.address] ?? cell.text;
     return Array.from(text.matchAll(/\{[^{}]+\}/g), match => ({ sheet: sheet.name, address: cell.address, text,
       label: `${sheet.name} ${templateFieldName(sheet, cell.address, text, draft?.edits[sheet.name])} ${match[0]}` }));
-  }))), [sheets, draft]);
+  })); }), [sheets, draft, targets]);
   async function generate() {
     if (!selection?.row || !draft || generationBlocker) return;
     setReport(undefined);
@@ -483,7 +501,7 @@ export default function TemplateWorkbench() {
         )}
       </fieldset>
       <p role="status">{busy ? "正在读取或保存模板…" : notice}</p>
-      <fieldset disabled={busy || generating} style={{ border: 0, padding: 0, minWidth: 0 }}><InspectionSource onSelection={setSelection} boundKeys={boundKeys} filterFields={filterFields} templateId={draft?.id}
+      <fieldset disabled={busy || generating} style={{ border: 0, padding: 0, minWidth: 0 }}><InspectionSource onSelection={setSelection} previewBindings={previewBindings} boundKeys={boundKeys} filterFields={filterFields} templateId={draft?.id}
         onFiltersChange={filterFields => {
           if (!draft) return;
           setDraft({ ...draft, filterFields });

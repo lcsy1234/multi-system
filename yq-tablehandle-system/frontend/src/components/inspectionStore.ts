@@ -80,6 +80,13 @@ export type FilterChoice = { value: string; label: string };
 export const executionField = "first_exec_time";
 const timeFields = new Set([executionField, "stat_date", "pkg_plan_start_time", "pkg_push_time", "pkg_almost_timeout_time", "pkg_timeout_time", "pkg_finish_time", "task_created_at", "task_updated_at", "plan_start_time", "push_time", "almost_timeout_time", "timeout_time", "finish_time", "last_finish_time", "item_updated_at", "abnormal_order_created_at", "abnormal_order_updated_at"]);
 export const isTimeField = (key: string) => timeFields.has(key);
+export function displayValue(key: string, value: string) {
+  if (!isTimeField(key) || !/^\d+(\.\d+)?$/.test(value)) return value;
+  const serial = Number(value);
+  if (serial < 1 || serial > 2958465) return value;
+  return new Date(Date.UTC(1899, 11, 30) + Math.round(serial * 86400) * 1000)
+    .toISOString().replace("T", " ").slice(0, key === "stat_date" ? 10 : 19);
+}
 export function sourceDay(raw: string | undefined) {
   if (!raw) return "";
   if (/^\d+(\.\d+)?$/.test(raw)) {

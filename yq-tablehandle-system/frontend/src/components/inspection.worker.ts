@@ -2,7 +2,7 @@ import { Unzip, UnzipInflate } from "fflate";
 import { SaxesParser } from "saxes";
 import {
   committed,
-  executionField, isTimeField, sourceDay,
+  executionField, displayValue, sourceDay,
   inspectionDB,
   recoverImport,
   sourceRange,
@@ -10,16 +10,6 @@ import {
   type SourceField,
   type SourceMeta,
 } from "./inspectionStore";
-
-function displayValue(key: string, value: string) {
-  if (!isTimeField(key) || !/^\d+(\.\d+)?$/.test(value)) return value;
-  const serial = Number(value);
-  if (serial < 1 || serial > 2958465) return value;
-  return new Date(Date.UTC(1899, 11, 30) + Math.round(serial * 86400) * 1000)
-    .toISOString()
-    .replace("T", " ")
-    .slice(0, key === "stat_date" ? 10 : 19);
-}
 
 async function importInspection(file: File) {
   if (file.size > 100 * 1024 * 1024) throw Error("巡检导出文件超过 100 MB");
