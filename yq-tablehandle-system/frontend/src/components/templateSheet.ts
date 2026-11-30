@@ -1,4 +1,4 @@
-import { strFromU8, unzipSync } from "fflate";
+import { strFromU8, strToU8, unzipSync, zipSync } from "fflate";
 import { format } from "ssf";
 import type { CSSProperties } from "react";
 
@@ -110,6 +110,7 @@ type ViewCell = {
   colSpan?: number;
 };
 export type SheetView = {
+  path: string;
   name: string;
   widths: number[];
   rows: { height: number; cells: ViewCell[] }[];
@@ -129,6 +130,7 @@ export function templateFieldName(sheet: SheetView, address: string, text: strin
 }
 
 function sheetView(
+  path: string,
   name: string,
   xml: Document,
   strings: string[],
@@ -212,6 +214,7 @@ function sheetView(
     )
       widths[pos - 1] = numeric(col, "width", 9) * 7 + 5;
   return {
+    path,
     name,
     widths,
     rows: Array.from({ length: height }, (_, position) => {
@@ -273,16 +276,11 @@ export async function openSheets(original: Blob) {
   );
   const views = sheets.map((sheet) => {
     const target = links.get(sheet.getAttributeNS(relations, "id") || "") || "";
+    const path = new URL(target, "https://local.invalid/xl/workbook.xml").pathname.slice(1);
     return sheetView(
+      path,
       attr(sheet, "name"),
-      parseXml(
-        parts[
-          new URL(
-            target,
-            "https://local.invalid/xl/workbook.xml",
-          ).pathname.slice(1)
-        ],
-      ),
+      parseXml(parts[path]),
       strings,
       styles,
       date1904,
@@ -291,4 +289,43 @@ export async function openSheets(original: Blob) {
   });
   if (!views.length) throw Error("原件中没有可读取的工作表");
   return views;
+}
+
+export async function exportWorkbook(original: Blob, sheets: SheetView[], values: Record<string, Record<string, string>>) {
+  let total = 0;
+  const parts = unzipSync(new Uint8Array(await original.arrayBuffer()), { filter(entry) {
+    total += entry.originalSize;
+    if (total > 64 * 1024 * 1024) throw Error("模板解压后过大");
+    return true;
+  } });
+  for (const sheet of sheets) {
+    const changes = Object.entries(values[sheet.name]);
+    if (!changes.length) continue;
+    const xml = parseXml(parts[sheet.path]);
+    const data = elements(xml, "sheetData")[0];
+    const rows = new Map(elements(data, "row").map(row => [Number(attr(row, "r")), row]));
+    const cells = new Map(elements(data, "c").map(cell => [attr(cell, "r"), cell]));
+    for (const [address, value] of changes) {
+      const point = coords(address);
+      let row = rows.get(point.row);
+      if (!row) {
+        row = xml.createElementNS(main, "row"); row.setAttribute("r", String(point.row));
+        data.insertBefore(row, elements(data, "row").find(next => Number(attr(next, "r")) > point.row) ?? null);
+        rows.set(point.row, row);
+      }
+      let cell = cells.get(address);
+      if (!cell) {
+        cell = xml.createElementNS(main, "c"); cell.setAttribute("r", address);
+        row.insertBefore(cell, elements(row, "c").find(next => coords(attr(next, "r")).col > point.col) ?? first(row,"extLst") ?? null);
+      }
+      if (first(cell, "f")) throw Error(`不能覆盖公式：${sheet.name} ${address}`);
+      cell.setAttribute("t", "inlineStr");
+      for (const child of Array.from(cell.children)) if (["v", "is"].includes(child.localName)) child.remove();
+      const inline = xml.createElementNS(main, "is"), text = xml.createElementNS(main, "t");
+      text.setAttributeNS("http://www.w3.org/XML/1998/namespace", "xml:space", "preserve");
+      text.textContent = value; inline.appendChild(text); cell.insertBefore(inline, cell.firstChild);
+    }
+    parts[sheet.path] = strToU8(new XMLSerializer().serializeToString(xml));
+  }
+  return new Blob([new Uint8Array(zipSync(parts))], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
 }

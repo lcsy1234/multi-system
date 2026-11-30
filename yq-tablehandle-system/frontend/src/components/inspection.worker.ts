@@ -2,6 +2,7 @@ import { Unzip, UnzipInflate } from "fflate";
 import { SaxesParser } from "saxes";
 import {
   committed,
+  executionField, isTimeField, sourceDay,
   inspectionDB,
   recoverImport,
   sourceRange,
@@ -10,27 +11,8 @@ import {
   type SourceMeta,
 } from "./inspectionStore";
 
-const dateFields = new Set([
-  "stat_date",
-  "pkg_plan_start_time",
-  "pkg_push_time",
-  "pkg_almost_timeout_time",
-  "pkg_timeout_time",
-  "pkg_finish_time",
-  "task_created_at",
-  "task_updated_at",
-  "plan_start_time",
-  "push_time",
-  "almost_timeout_time",
-  "timeout_time",
-  "finish_time",
-  "last_finish_time",
-  "item_updated_at",
-  "abnormal_order_created_at",
-  "abnormal_order_updated_at",
-]);
 function displayValue(key: string, value: string) {
-  if (!dateFields.has(key) || !/^\d+(\.\d+)?$/.test(value)) return value;
+  if (!isTimeField(key) || !/^\d+(\.\d+)?$/.test(value)) return value;
   const serial = Number(value);
   if (serial < 1 || serial > 2958465) return value;
   return new Date(Date.UTC(1899, 11, 30) + Math.round(serial * 86400) * 1000)
@@ -96,7 +78,8 @@ async function importInspection(file: File) {
         return { key: match[1], label: match[2] || match[1] };
       });
       codeIndex = fields.findIndex((field) => field?.key === "task_code");
-      dateIndex = fields.findIndex((field) => field?.key === "plan_start_time");
+      dateIndex = fields.findIndex((field) => field?.key === executionField);
+      if (dateIndex < 0) throw Error(`缺少巡检执行时间字段 ${executionField}`);
       if (
         codeIndex < 0 ||
         dateIndex < 0 ||
@@ -110,18 +93,8 @@ async function importInspection(file: File) {
       const values = fields.map((field, index) =>
         displayValue(field.key, row[index] || ""),
       );
-      const parts = /^(\d{4})[-/](\d{1,2})[-/](\d{1,2})(?:$|[ T])/.exec(
-        values[dateIndex],
-      );
-      if (!parts)
-        throw Error(`第 ${count + 2} 行的巡检计划日期无效，未替换原数据`);
-      const date = `${parts[1]}-${parts[2].padStart(2, "0")}-${parts[3].padStart(2, "0")}`;
-      const day = new Date(date + "T00:00:00Z");
-      if (
-        !Number.isFinite(day.getTime()) ||
-        day.toISOString().slice(0, 10) !== date
-      )
-        throw Error(`第 ${count + 2} 行的巡检计划日期无效`);
+      const date = sourceDay(row[dateIndex]);
+      if (row[dateIndex] && !date) throw Error(`第 ${count + 2} 行的巡检执行日期无效，未替换原数据`);
       pending.push({ source: id, code, date, values });
       count++;
     }

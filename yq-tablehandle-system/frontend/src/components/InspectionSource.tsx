@@ -3,6 +3,7 @@ import { AutoComplete } from "antd";
 import ImportWorker from "./inspection.worker.ts?worker&inline";
 import {
   currentSource,
+  executionField, isTimeField, periodBounds,
   inspectRecords,
   readFilterChoices,
   type FilterChoice,
@@ -16,6 +17,14 @@ export type SourceSelection = {
   row?: InspectionRecord;
   count: number;
 };
+
+function periodOptions() {
+  return (["不限", "当天", "本周", "本月", "本年"] as const).map(period => {
+    const bounds = periodBounds(period);
+    const last = bounds && new Date(Date.parse(bounds[1]) - 86400000).toISOString().slice(0,10);
+    return <option key={period} value={period}>{bounds ? `${period}（${bounds[0]}${bounds[0] === last ? "" : ` 至 ${last}`}）` : period}</option>;
+  });
+}
 
 export default function InspectionSource({
   onSelection,
@@ -39,13 +48,15 @@ export default function InspectionSource({
       count: number;
     }>(),
     [sample, setSample] = useState(0);
+  const [confirmed, setConfirmed] = useState("");
   const activeWorker = useRef<Worker>();
   useEffect(() => { setValues({}); setPeriod("不限"); }, [templateId, source?.id]);
   useEffect(() => {
     setChoices({});
-    if (!source || !filterFields.length) return;
+    const categorical = filterFields.filter(key => !isTimeField(key));
+    if (!source || !categorical.length) return;
     const controller = new AbortController();
-    readFilterChoices(source, filterFields, controller.signal).then(next => {
+    readFilterChoices(source, categorical, controller.signal).then(next => {
       if (!controller.signal.aborted) setChoices(next);
     }).catch(() => { if (!controller.signal.aborted) setError("筛选候选值读取失败，仍可手填筛选值。"); });
     return () => controller.abort();
@@ -68,6 +79,7 @@ export default function InspectionSource({
     let live = true;
     setResult(undefined);
     setSample(0);
+    setConfirmed("");
     onSelection(undefined);
     const controller = new AbortController();
     const timer = window.setTimeout(() => {
@@ -121,7 +133,7 @@ export default function InspectionSource({
   const record = result?.rows[sample];
   const available = source?.fields.filter(field => boundKeys.has(field.key)) ?? [];
   const unused = available.filter(field => !filterFields.includes(field.key));
-  const nextField = unused.find(field => field.key !== "plan_start_time" && field.key !== "task_code") ?? unused[0];
+  const nextField = unused.find(field => !isTimeField(field.key) && field.key !== "task_code") ?? unused[0];
   function replaceFilter(oldKey: string, newKey?: string) {
     setValues(previous => {
       const updated = { ...previous };
@@ -158,23 +170,23 @@ export default function InspectionSource({
           </p>
           <section aria-label="变量筛选">
             <h4>变量筛选</h4>
-            <label>巡检计划时间范围
+            <label>巡检执行时间范围（{executionField}）
               <select value={period} onChange={event => setPeriod(event.target.value as InspectionPeriod)}>
-                {(["不限", "当天", "本周", "本月", "本年"] as const).map(option => <option key={option}>{option}</option>)}
+                {periodOptions()}
               </select>
             </label>
-            <p>{available.length ? "点击筛选值查看整份数据中的选项，输入部分名称或编码即可搜索。也可手填完整值；留空不限，多项须同时匹配。" : "请选择模板以配置筛选项。"}</p>
+            <p>{available.length ? "时间字段按北京时间选择范围，本周为周一至周日；其他字段可搜索名称或编码。多项条件须同时匹配。" : "请选择模板以配置筛选项。"}</p>
             {filterFields.map((key, index) => <div className="example-row" key={key}>
               <label>筛选字段 {index + 1}<select defaultValue={key} onChange={event => replaceFilter(key, event.target.value)}>
                 {!available.some(field => field.key === key) && <option value={key}>{key}（数据源中不存在）</option>}
                 {available.filter(field => field.key === key || !filterFields.includes(field.key)).map(field => <option key={field.key} value={field.key}>{field.label} · {field.key}</option>)}
               </select></label>
               <div><label htmlFor={`inspection-value-${index}`}>筛选值 {index + 1}</label>
-                <AutoComplete id={`inspection-value-${index}`} style={{ width: 260, maxWidth: "100%" }} allowClear showArrow
+                {isTimeField(key) ? <select id={`inspection-value-${index}`} value={values[key] || "不限"} onChange={event => setValues({ ...values, [key]: event.target.value })}>{periodOptions()}</select> : <AutoComplete id={`inspection-value-${index}`} style={{ width: 260, maxWidth: "100%" }} allowClear showArrow
                   placeholder="请选择，或输入名称 / 编码" value={values[key] ?? ""} onFocus={() => setSearch("")}
                   onSearch={setSearch} onChange={value => setValues(previous => ({ ...previous, [key]: value }))}
                   options={(choices[key] ?? []).filter(option => option.label.toLowerCase().includes(search.trim().toLowerCase())).slice(0, 200)}
-                  notFoundContent={choices[key] ? "暂无匹配选项，可手填完整值" : "正在读取候选值…"} />
+                  notFoundContent={choices[key] ? "暂无匹配选项，可手填完整值" : "正在读取候选值…"} />}
               </div>
               <button type="button" onClick={() => replaceFilter(key)}>移除筛选项 {index + 1}</button>
             </div>)}
@@ -190,14 +202,18 @@ export default function InspectionSource({
               <p>
                 命中 {result.count} 条。
                 {result.count > 1
-                  ? "请添加筛选条件缩小范围；以下仅为样例预览。"
+                  ? `可从下方 ${result.rows.length} 条候选中选用一条，或继续筛选。`
                   : ""}
               </p>
               <label>
                 预览记录{" "}
                 <select
                   value={sample}
-                  onChange={(event) => setSample(Number(event.target.value))}
+                  onChange={(event) => {
+                    setSample(Number(event.target.value));
+                    setConfirmed("");
+                    onSelection({ meta: source, count: result.count });
+                  }}
                 >
                   {result.rows.map((row, index) => (
                     <option key={row.code} value={index}>
@@ -206,6 +222,13 @@ export default function InspectionSource({
                   ))}
                 </select>
               </label>
+              {result.count > 1 && record && <div>
+                <button type="button" disabled={confirmed === record.code} onClick={() => {
+                  setConfirmed(record.code);
+                  onSelection({ meta: source, count: result.count, row: record });
+                }}>选用这条记录</button>
+                {confirmed && <span role="status"> 本次报表使用：{confirmed}</span>}
+              </div>}
               <details open>
                 <summary>字段说明与样例值</summary>
                 <div style={{ maxHeight: 240, overflow: "auto" }}>

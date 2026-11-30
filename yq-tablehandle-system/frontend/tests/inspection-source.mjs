@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { chromium } from "playwright-core";
-import { zipSync, strToU8 } from "fflate";
+import { zipSync, unzipSync, strFromU8, strToU8 } from "fflate";
+import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 
 test("巡检导入一次，默认跨日期查数；仅应用手动添加的筛选项", async () => {
@@ -17,10 +18,10 @@ test("巡检导入一次，默认跨日期查数；仅应用手动添加的筛�
         "task_name (巡检项目)",
         "exec_value (实测值)",
         "is_on_time (是否按时)",
-        "cycle_value (周期数值)", "cycle_unit_name (周期单位名称)",
+        "cycle_value (周期数值)", "cycle_unit_name (周期单位名称)", "first_exec_time (首次执行时间)",
       ],
-      ["T-001", "2025-11-02 08:00:00", "压力检查", "0", "1", "2", "小时"],
-      ["T-002", "2025-11-03 09:00:00", "压力检查", "17", "0", "3", "天"],
+      ["T-001", "2025-10-30 08:00:00", "压力检查", "0", "1", "2", "小时", "2025-11-02 08:00:00"],
+      ["T-002", "2025-10-31 09:00:00", "压力检查", "17", "0", "3", "天", "2025-11-03 09:00:00"],
     ];
     const data = rows
       .map(
@@ -47,7 +48,7 @@ test("巡检导入一次，默认跨日期查数；仅应用手动添加的筛�
     await page.getByText("已导入 2 条巡检记录", { exact: true }).waitFor();
     assert.equal(await page.getByLabel("巡检计划日期").count(), 0);
     assert.equal(await page.getByLabel("任务编码（可选）").count(), 0);
-    const period = page.getByLabel("巡检计划时间范围");
+    const period = page.getByLabel(/巡检执行时间范围/);
     assert.equal(await period.inputValue(), "不限");
     await page.clock.setFixedTime(new Date("2025-11-02T17:00:00Z"));
     for (const [option, total] of [["当天", 1], ["本周", 1], ["本月", 2], ["本年", 2], ["不限", 2]]) {
@@ -70,6 +71,14 @@ test("巡检导入一次，默认跨日期查数；仅应用手动添加的筛�
     const selectedText = await page.getByLabel("单元格文字").inputValue();
     assert.equal(await page.getByRole("combobox", { name: /绑定来源字段/ }).count(), 0);
     await page.getByRole("button", { name: "取消", exact: true }).click();
+    await page.getByRole("button", { name: "编辑 D8", exact: true }).click();
+    await page.getByLabel("单元格文字").fill("任务：{任务编码}");
+    await page.getByRole("button", { name: "应用文字", exact: true }).click();
+    await page.route("**/api/inspection-mapping", route => {
+      const schema = route.request().postDataJSON();
+      assert.ok(!JSON.stringify(schema).includes("T-002"));
+      return route.fulfill({ json: Object.fromEntries(Object.entries(schema.slots).filter(([,label]) => label.includes("{任务编码}")).map(([id]) => [id,"task_code"])) });
+    });
     await page.getByRole("button", { name: "绑定变量", exact: true }).click();
     await page.getByRole("button", { name: "编辑 D6", exact: true }).click();
     assert.equal(await page.getByLabel("单元格文字").count(), 0);
@@ -96,6 +105,15 @@ test("巡检导入一次，默认跨日期查数；仅应用手动添加的筛�
       await page.getByRole("button", { name: "生成本次报表" }).isDisabled(),
       true,
     );
+    await page.getByRole("button", { name: "选用这条记录" }).click();
+    await firstBinding.getByText("取值：0", { exact: true }).waitFor();
+    await page.getByLabel("预览记录").selectOption({label:"T-002"});
+    assert.equal(await page.getByRole("button", {name:"生成本次报表"}).isDisabled(), true);
+    await page.getByRole("button", { name: "选用这条记录" }).click();
+    const pickedDownload = page.waitForEvent("download");
+    await page.getByRole("button", {name:"生成本次报表"}).click();
+    assert.match((await pickedDownload).suggestedFilename(), /T-002\.xlsx$/);
+    await page.getByRole("table", {name:"本次报表"}).locator('[data-address="D6"]').getByText("17", {exact:true}).waitFor();
     await page.getByRole("button", { name: "添加筛选项" }).click();
     await page.getByRole("button", { name: "添加筛选项" }).click();
     assert.deepEqual(await page.getByLabel("筛选字段 1").inputValue(), "exec_value");
@@ -113,13 +131,21 @@ test("巡检导入一次，默认跨日期查数；仅应用手动添加的筛�
     await page.getByLabel("筛选值 2").fill("0");
     await firstBinding.getByText("取值：17", { exact: true }).waitFor();
     await page.getByRole("button", { name: "保存模板", exact: true }).click();
+    const downloading = page.waitForEvent("download");
     await page.getByRole("button", { name: "生成本次报表" }).click();
+    const download = await downloading.catch(async error => { throw Error(`${error.message}\n${await page.getByRole("status").allTextContents()}`); });
+    assert.match(download.suggestedFilename(), /T-002\.xlsx$/);
+    const parts = unzipSync(await readFile(await download.path()));
+    const original = unzipSync(await readFile(new URL("../../../计量器具查核表.xlsx", import.meta.url)));
+    assert.deepEqual(Object.keys(parts).sort(), Object.keys(original).sort());
+    assert.deepEqual(parts["xl/styles.xml"], original["xl/styles.xml"]);
+    assert.match(strFromU8(parts["xl/worksheets/sheet1.xml"]), /任务：T-002/);
     await page.getByRole("table", { name: "本次报表" }).locator('[data-address="D6"]').getByText("17", { exact: true }).waitFor();
     await page.getByRole("button", { name: "移除筛选项 2" }).click();
     await page.getByRole("button", { name: "移除筛选项 1" }).click();
     await page.getByRole("button", { name: "添加筛选项" }).click();
-    await page.getByLabel("筛选字段 1").selectOption("plan_start_time");
-    await page.getByLabel("筛选值 1").fill("2025-11-03");
+    await page.getByLabel("筛选字段 1").selectOption("first_exec_time");
+    await page.getByLabel("筛选值 1").selectOption({label:"本周（2025-11-03 至 2025-11-09）"});
     await firstBinding.getByText("取值：17", { exact: true }).waitFor();
     await page.getByLabel("筛选字段 1").selectOption("task_code");
     await page.getByRole("button", { name: "保存模板", exact: true }).click();
@@ -155,9 +181,8 @@ test("巡检导入一次，默认跨日期查数；仅应用手动添加的筛�
     );
     await page.getByLabel("筛选值 1").fill("T-not-in-file");
     await page.getByText("未找到记录，请核对筛选条件。").waitFor();
-    await page.getByRole("button", { name: "生成本次报表" }).click();
-    await page.getByText(/未找到记录，请核对：.*D6/).waitFor();
-    assert.equal(await report.locator('[data-address="D6"]').textContent(), "");
+    assert.equal(await page.getByRole("button", { name: "生成本次报表" }).isDisabled(), true);
+    assert.equal(await page.getByText("下载完整 Excel").count(), 0);
     await page.getByLabel("导入巡检数据文件").setInputFiles({
       name: "invalid.xlsx",
       mimeType: "application/octet-stream",

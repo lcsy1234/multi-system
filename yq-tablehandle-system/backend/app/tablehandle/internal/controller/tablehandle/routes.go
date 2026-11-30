@@ -28,6 +28,7 @@ func writeJSON(c *ghttp.Request, status int, value any) {
 func Bind(server *ghttp.Server, dir string) {
 	r := server.Group("/api")
 	bindAdmin(r, conversionController{}, scriptController{})
+	r.POST("/inspection-mapping", jsonHandler(128<<10, "模板字段请求无效或过大", inspectionMapping))
 	r.GET("/health", func(c *ghttp.Request) { writeJSON(c, 200, map[string]any{"status": "ok"}) })
 	r.GET("/options", func(c *ghttp.Request) {
 

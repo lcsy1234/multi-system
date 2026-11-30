@@ -77,6 +77,22 @@ export async function currentSource(): Promise<SourceMeta | undefined> {
 
 export type FilterChoice = { value: string; label: string };
 
+export const executionField = "first_exec_time";
+const timeFields = new Set([executionField, "stat_date", "pkg_plan_start_time", "pkg_push_time", "pkg_almost_timeout_time", "pkg_timeout_time", "pkg_finish_time", "task_created_at", "task_updated_at", "plan_start_time", "push_time", "almost_timeout_time", "timeout_time", "finish_time", "last_finish_time", "item_updated_at", "abnormal_order_created_at", "abnormal_order_updated_at"]);
+export const isTimeField = (key: string) => timeFields.has(key);
+export function sourceDay(raw: string | undefined) {
+  if (!raw) return "";
+  if (/^\d+(\.\d+)?$/.test(raw)) {
+    const serial = Number(raw);
+    return serial >= 1 && serial < 2958466 ? new Date(Date.UTC(1899, 11, 30) + Math.floor(serial) * 86400000).toISOString().slice(0, 10) : "";
+  }
+  const match = /^(\d{4})[-/](\d{1,2})[-/](\d{1,2})(?:$|[ T])/.exec(raw);
+  if (!match) return "";
+  const day = `${match[1]}-${match[2].padStart(2,"0")}-${match[3].padStart(2,"0")}`;
+  const date = new Date(`${day}T00:00:00Z`);
+  return Number.isFinite(date.getTime()) && date.toISOString().startsWith(day) ? day : "";
+}
+
 export async function readFilterChoices(source: SourceMeta, keys: string[], signal: AbortSignal): Promise<Record<string, FilterChoice[]>> {
   const columns = keys.map(key => {
     const pair = key.endsWith("_name") ? key.replace(/_name$/, "_code") : key.endsWith("_code") ? key.replace(/_code$/, "_name") : "";
@@ -91,7 +107,7 @@ export async function readFilterChoices(source: SourceMeta, keys: string[], sign
       await committed(tx);
       const rows: InspectionRecord[] = page.result;
       for (const row of rows) for (const column of columns) {
-        const value = column.key === "plan_start_time" ? row.date : row.values[column.index];
+        const value = row.values[column.index];
         if (!value) continue;
         if (!column.entries.has(value)) column.entries.set(value, new Set());
         const paired = row.values[column.pair];
@@ -106,7 +122,7 @@ export async function readFilterChoices(source: SourceMeta, keys: string[], sign
 
 export type InspectionPeriod = "不限" | "当天" | "本周" | "本月" | "本年";
 
-function periodBounds(period: InspectionPeriod) {
+export function periodBounds(period: InspectionPeriod) {
   if (period === "不限") return;
   const today = new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Shanghai" }).format(new Date());
   const start = new Date(`${today}T00:00:00Z`);
@@ -129,15 +145,15 @@ export async function inspectRecords(source: SourceMeta, period: InspectionPerio
   const db = await inspectionDB();
   try {
     if (signal.aborted) throw new Error("查询已取消");
-    const columns = keys.filter(key => values[key]).map(key => ({ key, index: source.fields.findIndex(field => field.key === key) }));
-    const bounds = periodBounds(period);
+    const filters = keys.filter(key => values[key] && (!isTimeField(key) || values[key] !== "不限")).map(key => ({ key, value: values[key] }));
+    if (period !== "不限") filters.push({key: executionField, value: period});
+    const columns = filters.map(({key,value}) => ({ value, index: source.fields.findIndex(field => field.key === key), bounds: isTimeField(key) ? periodBounds(value as InspectionPeriod) : undefined }));
     if (!columns.length) {
       const tx = db.transaction("records");
       const store = tx.objectStore("records");
-      const reader = bounds ? store.index("planned") : store;
-      const range = bounds ? IDBKeyRange.bound([source.id, bounds[0]], [source.id, bounds[1]], false, true) : sourceRange(source.id);
-      const sample = reader.getAll(range, 20);
-      const total = reader.count(range);
+      const range = sourceRange(source.id);
+      const sample = store.getAll(range, 20);
+      const total = store.count(range);
       await committed(tx);
       return { rows: sample.result as InspectionRecord[], count: total.result };
     }
@@ -150,8 +166,12 @@ export async function inspectRecords(source: SourceMeta, period: InspectionPerio
       await committed(tx);
       const batch: InspectionRecord[] = page.result;
       for (const record of batch) {
-        if (bounds && (record.date < bounds[0] || record.date >= bounds[1])) continue;
-        if (columns.every(({ key, index }) => values[key] === (key === "plan_start_time" ? record.date : record.values[index]))) {
+        if (columns.every(({ value, index, bounds }) => {
+          const raw = record.values[index];
+          if (!bounds) return raw === value;
+          const day = sourceDay(raw);
+          return day >= bounds[0] && day < bounds[1];
+        })) {
           count++;
           if (rows.length < 20) rows.push(record);
         }

@@ -1,7 +1,10 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useContext, useEffect, useMemo, useRef, useState } from "react";
+import { RequestContext } from "../service";
+import { executionField, sourceDay } from "./inspectionStore";
+import { FETCH_URLS } from "../config.url.tablehandle";
 import { compileFormula } from "./bindingFormula";
 import { Select } from "antd";
-import { openSheets, templateFieldName, type SheetView } from "./templateSheet";
+import { exportWorkbook, openSheets, templateFieldName, type SheetView } from "./templateSheet";
 import {
   listDrafts,
   readDraft,
@@ -100,6 +103,7 @@ function Sheet({
 }
 
 export default function TemplateWorkbench() {
+  const request = useContext(RequestContext);
   const [selection, setSelection] = useState<SourceSelection>();
   const [binding, setBinding] = useState("");
   const [formula, setFormula] = useState("");
@@ -115,6 +119,7 @@ export default function TemplateWorkbench() {
   const compare = previewMode === "compare";
   const showBindings = previewMode === "bindings";
   const [report, setReport] = useState<{
+    url: string;
     name: string;
     date: string;
     code: string;
@@ -122,9 +127,11 @@ export default function TemplateWorkbench() {
     sheets: SheetView[];
     missing: string[];
   }>();
+  useEffect(() => () => { if (report) URL.revokeObjectURL(report.url); }, [report]);
   const [reportIndex, setReportIndex] = useState(0);
   const [library, setLibrary] = useState<{ id: string; name: string }[]>([]);
   const [draft, setDraft] = useState<TemplateDraft>();
+  useEffect(() => { setReport(undefined); }, [selection, draft]);
   const [sheets, setSheets] = useState<SheetView[]>([]);
   const [index, setIndex] = useState(0),
     [busy, setBusy] = useState(true),
@@ -168,7 +175,7 @@ export default function TemplateWorkbench() {
     return true;
   }
   const view = sheets[index];
-  const boundKeys = useMemo(() => new Set([...Object.values(draft?.bindings ?? {}).flatMap(Object.values).flatMap(item => typeof item === "string" ? [item] : compileFormula(item.formula).fields), "plan_start_time", "task_code"]), [draft?.bindings]);
+  const boundKeys = useMemo(() => new Set([...Object.values(draft?.bindings ?? {}).flatMap(Object.values).flatMap(item => typeof item === "string" ? [item] : compileFormula(item.formula).fields), executionField, "plan_start_time", "task_code"]), [draft?.bindings]);
   const filterFields = useMemo(() => (draft?.filterFields ?? []).filter(key => boundKeys.has(key)), [draft?.filterFields, boundKeys]);
   function selectCell(address: string, text: string) {
     if (!draft || !leaveCell()) return;
@@ -223,12 +230,45 @@ export default function TemplateWorkbench() {
     }
     return { values, missing };
   }
+  const slots = useMemo(() => sheets.flatMap(sheet => sheet.rows.flatMap(row => row.cells.flatMap(cell => {
+    if (cell.formula || draft?.bindings?.[sheet.name]?.[cell.address]) return [];
+    const text = draft?.edits[sheet.name]?.[cell.address] ?? cell.text;
+    return Array.from(text.matchAll(/\{[^{}]+\}/g), match => ({ sheet: sheet.name, address: cell.address, text,
+      label: `${sheet.name} ${templateFieldName(sheet, cell.address, text, draft?.edits[sheet.name])} ${match[0]}` }));
+  }))), [sheets, draft]);
+  async function generate() {
+    if (!selection?.row || !draft || generationBlocker) return;
+    setReport(undefined);
+    const results = sheets.map(filled);
+    const values = Object.fromEntries(sheets.map((sheet, pos) => [sheet.name, results[pos].values]));
+    const missing = results.flatMap(result => result.missing);
+    if (slots.length) {
+      const mapping = await request<Record<string,string>>(FETCH_URLS.inspectionMapping, {
+        fields: selection.meta.fields, slots: Object.fromEntries(slots.map((slot, pos) => [pos, slot.label])),
+      });
+      for (let pos = 0; pos < slots.length;) {
+        const slot = slots[pos];
+        values[slot.sheet][slot.address] = slot.text.replace(/\{[^{}]+\}/g, () => {
+          const key = mapping[pos++];
+          const value = key && resolveBinding(key).value;
+          if (!value) missing.push(`${slot.sheet} ${slot.address}`);
+          return value ?? "";
+        });
+      }
+    }
+    const blob = await exportWorkbook(draft.original, sheets, values);
+    const url = URL.createObjectURL(blob);
+    const name = `${draft.name.replace(/\.xlsx$/i, "")}-${selection.row.code}.xlsx`;
+    setReport({ name, date: sourceDay(selection.row.values[selection.meta.fields.findIndex(field => field.key === executionField)]), code: selection.row.code, sheets, values, missing, url });
+    setReportIndex(index);
+    const link = document.createElement("a"); link.href = url; link.download = name; link.click();
+  }
   const generationBlocker = busy ? "正在读取或保存模板，请稍等。"
     : edit ? "请先确认或取消当前单元格的编辑。"
     : dirty ? "模板或筛选项有未保存的修改，请先点「保存模板」。"
-    : !Object.values(draft?.bindings ?? {}).some(fields => Object.keys(fields).length) ? "请至少绑定一个模板字段并保存。"
+    : !slots.length && !Object.values(draft?.bindings ?? {}).some(fields => Object.keys(fields).length) ? "请添加模板变量或至少绑定一个模板字段并保存。"
     : !selection ? "请检查巡检数据文件，并等待筛选完成。"
-    : selection.count > 1 ? `命中 ${selection.count} 条记录，请继续筛选到一条再生成。` : "";
+    : !selection.row && selection.count > 1 ? `命中 ${selection.count} 条记录，请在预览记录下点「选用这条记录」。` : !selection.row ? "未命中巡检记录，无法生成 Excel。" : "";
   return (
     <section className="card" aria-label="模板校对">
       <h2>模板校对</h2>
@@ -441,44 +481,31 @@ export default function TemplateWorkbench() {
         )}
       </fieldset>
       <p role="status">{busy ? "正在读取或保存模板…" : notice}</p>
-      <InspectionSource onSelection={setSelection} boundKeys={boundKeys} filterFields={filterFields} templateId={draft?.id}
+      <fieldset disabled={busy} style={{ border: 0, padding: 0, minWidth: 0 }}><InspectionSource onSelection={setSelection} boundKeys={boundKeys} filterFields={filterFields} templateId={draft?.id}
         onFiltersChange={filterFields => {
           if (!draft) return;
           setDraft({ ...draft, filterFields });
           setDirty(true);
           setNotice("筛选项已调整，请保存模板");
-        }} />
+        }} /></fieldset>
       {draft && (
         <div>
         <button
           disabled={!!generationBlocker}
           aria-describedby="generation-hint"
-          onClick={() => {
-            if (!selection || generationBlocker) return;
-            const results = sheets.map(filled);
-            setReport({
-              name: draft.name,
-              date: selection.row?.date || "",
-              code: selection.row?.code || "",
-              sheets,
-              values: Object.fromEntries(
-                sheets.map((sheet, pos) => [sheet.name, results[pos].values]),
-              ),
-              missing: results.flatMap((result) => result.missing),
-            });
-            setReportIndex(index);
-          }}
+          onClick={() => void run(generate)}
         >
           生成本次报表
         </button>
-        <p id="generation-hint" role="status">{generationBlocker || (selection?.count === 0 ? "可以生成报表；未匹配到的字段会留空，供人工核对。" : "")}</p>
+        <p id="generation-hint" role="status">{generationBlocker || (slots.length ? "AI 将根据模板变量、标题和来源字段名匹配，不发送巡检记录。生成后下载完整 Excel。" : "使用已保存的绑定回填原模板，生成后下载完整 Excel。")}</p>
         </div>
       )}
       {report && (
         <section>
           <h3>本次报表 · {report.name}</h3>
+          <a href={report.url} download={report.name}>下载完整 Excel</a>
           <p>
-            巡检计划日期：{report.date || "—"}　任务编码：{report.code || "无匹配记录"}
+            巡检执行日期：{report.date || "—"}　任务编码：{report.code || "无匹配记录"}
           </p>
           <label>
             报表工作表{" "}
@@ -499,7 +526,7 @@ export default function TemplateWorkbench() {
             edits={report.values[report.sheets[reportIndex].name]}
           />
           {!!report.missing.length && (
-            <p role="status">未找到记录，请核对：{report.missing.join("、")}</p>
+            <p role="status">以下字段未匹配或没有值，已留空：{report.missing.join("、")}</p>
           )}
         </section>
       )}
