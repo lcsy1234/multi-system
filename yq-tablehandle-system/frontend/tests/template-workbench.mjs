@@ -6,7 +6,7 @@ import { chromium } from "playwright-core";
 test("班长校对真实查核表、保存重开，原件保持不变", async () => {
   const browser = await chromium.launch({ channel: "chrome", headless: true });
   try {
-    const page = await browser.newPage();
+    const page = await browser.newPage({ viewport: { width: 1920, height: 980 } });
     await page.goto(process.env.WORKBENCH_URL || "http://127.0.0.1:5175");
     await page
       .getByLabel("导入 XLSX 原件")
@@ -18,6 +18,12 @@ test("班长校对真实查核表、保存重开，原件保持不变", async ()
     await original.getByText("计量器具查核表", { exact: true }).waitFor();
     assert.equal((await original.locator('[colspan="6"]').count()) > 0, true);
     await original.getByText("品保经理：", { exact: true }).waitFor();
+    const viewport = draft.locator("..");
+    const comparedWidth = (await viewport.boundingBox()).width;
+    assert.ok(comparedWidth > 700);
+    await page.getByRole("button", { name: "全宽编辑草稿" }).click();
+    assert.ok((await viewport.boundingBox()).width >= comparedWidth * 2);
+    await page.getByRole("button", { name: "返回原件对照" }).click();
     await draft.getByRole("button", { name: "编辑 D6", exact: true }).click();
     await page.getByLabel("单元格文字").fill("问题记录");
     await page.getByRole("button", { name: "应用文字" }).click();

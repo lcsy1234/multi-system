@@ -22,7 +22,7 @@ function Sheet({
   return (
     <div style={{ minWidth: 0 }}>
       <h3>{label}</h3>
-      <div style={{ overflow: "auto", maxHeight: "65vh" }}>
+      <div style={{ overflow: "auto", maxHeight: "80vh" }}>
         <table
           aria-label={label}
           style={{
@@ -91,6 +91,7 @@ function Sheet({
 export default function TemplateWorkbench() {
   const [selection, setSelection] = useState<SourceSelection>();
   const [binding, setBinding] = useState("");
+  const [compare, setCompare] = useState(true);
   const [report, setReport] = useState<{
     name: string;
     date: string;
@@ -175,9 +176,9 @@ export default function TemplateWorkbench() {
       <h2>模板校对</h2>
       <p>
         上传空白 XLSX
-        表样，对照左侧原件校对右侧文字。此版本的模板仅保存在当前浏览器。
+        表样，对照原件校对草稿文字。此版本的模板仅保存在当前浏览器。
       </p>
-      <fieldset disabled={busy} style={{ border: 0, padding: 0 }}>
+      <fieldset disabled={busy} style={{ border: 0, padding: 0, minWidth: 0 }}>
         <label>
           导入 XLSX 原件{" "}
           <input
@@ -250,15 +251,11 @@ export default function TemplateWorkbench() {
                 </select>
               </label>
             </p>
-            <div
-              style={{
-                display: "grid",
-                gridTemplateColumns:
-                  "repeat(auto-fit,minmax(min(100%,340px),1fr))",
-                gap: 16,
-              }}
-            >
-              <Sheet view={view} />
+            <button type="button" onClick={() => setCompare(!compare)}>
+              {compare ? "全宽编辑草稿" : "返回原件对照"}
+            </button>
+            <div className={`template-preview${compare ? " comparing" : ""}`}>
+              {compare && <Sheet view={view} />}
               <Sheet
                 view={view}
                 edits={

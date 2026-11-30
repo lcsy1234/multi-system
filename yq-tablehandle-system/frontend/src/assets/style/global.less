@@ -1,6 +1,9 @@
 .pangu-plugin-tablehandle {
 .workbench-layout { display: grid; grid-template-columns: 216px minmax(0, 1fr); min-height: calc(100dvh - 62px); }
 .module-sidebar { background: white; border-right: 1px solid #dae3db; }
+main:has(.template-preview) { max-width: none; }
+.template-preview { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; }
+.template-preview.comparing { grid-template-columns: repeat(auto-fit, minmax(min(100%, 520px), 1fr)); }
 .module-sidebar nav { position: sticky; top: 0; padding-top: 12px; }
 .nav-toggle { display: none; }
 @media (min-width: 761px) and (max-width: 976px) {
