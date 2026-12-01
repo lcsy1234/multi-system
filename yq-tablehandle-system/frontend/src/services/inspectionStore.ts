@@ -1,4 +1,4 @@
-import { openInspectionFile } from "./inspectionFile";
+import { inspectionApiOrigin, openInspectionFile } from "./inspectionFile";
 let fileSource: Awaited<ReturnType<typeof openInspectionFile>> | undefined;
 export async function selectInspectionFile(file: File) {
   fileSource = await openInspectionFile(file);
@@ -65,7 +65,7 @@ export function periodBounds(period: InspectionPeriod) {
 }
 
 async function inspectionRequest<Result>(action: string, data: unknown, signal?: AbortSignal): Promise<Result> {
-  const response = await fetch(`/api/inspections/${action}`, {
+  const response = await fetch(`${inspectionApiOrigin}/api/inspections/${action}`, {
     method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(data), signal,
   });
   if (!response.ok) throw Error((await response.json().catch(() => null))?.error || "巡检查询失败");

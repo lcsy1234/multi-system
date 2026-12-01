@@ -1,7 +1,8 @@
 import type { SourceMeta } from './inspectionStore';
 
 const table = 'ads_inspection_task_detail';
-export const filePreview = document.documentElement.hasAttribute('data-workbench-preview');
+export const inspectionApiOrigin = document.documentElement.dataset.inspectionApiOrigin || '';
+export const filePreview = !inspectionApiOrigin && document.documentElement.hasAttribute('data-workbench-preview');
 type Filter = { key: string; value?: string; start?: string; end?: string };
 type Rows = (string | number)[][];
 

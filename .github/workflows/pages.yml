@@ -22,6 +22,21 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: actions/configure-pages@v5
+      - name: Configure shared inspection service
+        env:
+          INSPECTION_API_ORIGIN: ${{ vars.INSPECTION_API_ORIGIN }}
+        if: vars.INSPECTION_API_ORIGIN != ''
+        run: |
+          python3 - <<'PYTHON'
+          import os, re
+          from pathlib import Path
+          origin = os.environ['INSPECTION_API_ORIGIN'].rstrip('/')
+          if not re.fullmatch(r'https://[A-Za-z0-9.-]+(:[0-9]+)?', origin):
+              raise ValueError('INSPECTION_API_ORIGIN must be an HTTPS origin')
+          page = Path('.github/pages-preview/index.html')
+          html = page.read_text().replace('data-workbench-preview>', f'data-workbench-preview data-inspection-api-origin="{origin}">', 1)
+          page.write_text(html.replace('静态预览 · 巡检数据库仅在本机浏览器中读取。', '巡检记录来自共享数据源。'))
+          PYTHON
       - uses: actions/upload-pages-artifact@v4
         with:
           path: .github/pages-preview
