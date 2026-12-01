@@ -1,4 +1,5 @@
-.manualField { display: inline-flex; align-items: center; margin-right: 16px; }
-.manualField input { width: 7em; }
+.manualField { display: inline-block; position: relative; }
+.manualField button { font: inherit; color: inherit; white-space: pre; cursor: text; background: transparent; padding: 0; border: 0; }
+.manualField input:not([hidden]) { position: absolute; z-index: 1; top: 50%; transform: translateY(-50%); width: 7em; max-width: none; margin: 0; padding: 0 3px; height: 1.6em; font: inherit; }
 .manualField input[type="date"] { width: 10em; }
 .sheetSelect { width: 100%; }

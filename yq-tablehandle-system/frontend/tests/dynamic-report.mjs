@@ -5,7 +5,7 @@ import { chromium } from 'playwright-core';
 import { readFile } from 'node:fs/promises';
 import { unzipSync, strFromU8 } from 'fflate';
 
-test('推荐等待期间手动绑定，查核表按行横向填充并在线修订', async () => {
+test('手动绑定，查核表按行横向填充并在线修订', async () => {
   const browser = await chromium.launch({ channel: 'chrome' });
   try {
     const page = await browser.newPage();
@@ -26,20 +26,10 @@ test('推荐等待期间手动绑定，查核表按行横向填充并在线修�
       const hits = rows.filter((row) =>
         filters.every((f) => row.values[fields.findIndex((k) => k.key === f.key)] === f.value),
       );
-      return route.fulfill({ json: { count: hits.length, rows: hits.slice(0, 20) } });
+      return route.fulfill({ json: { count: hits.length, rows: hits.slice(0, route.request().postDataJSON().limit) } });
     });
-    let calls = 0,
-      release;
-    const gate = new Promise((resolve) => {
-      release = resolve;
-    });
-    await page.route('**/api/inspection-mapping', async (route) => {
-      calls++;
-      await gate;
-      return route.fulfill({
-        json: Object.fromEntries(Object.keys(route.request().postDataJSON().slots).map((id) => [id, 'task_code'])),
-      });
-    });
+    let calls = 0;
+    await page.route('**/api/inspection-mapping', route => { calls++; return route.abort(); });
     await page.goto(process.env.WORKBENCH_URL || 'http://127.0.0.1:5175');
     await page
       .getByLabel('导入 XLSX 原件')
@@ -47,17 +37,13 @@ test('推荐等待期间手动绑定，查核表按行横向填充并在线修�
     await page.getByText(/^命中 40 条/).waitFor();
     const open = page.getByRole('button', { name: '绑定变量', exact: true });
     await open.click();
-    await page.getByText('正在推荐，可继续手动绑定').waitFor();
     await page.getByRole('button', { name: '收起绑定变量' }).click();
     await open.click();
     await page.getByRole('button', { name: '编辑 F5', exact: true }).click();
     const binding = page.getByRole('combobox', { name: '绑定来源字段' });
     await binding.fill('结果');
     await binding.press('Enter');
-    release();
-    await page.getByRole('button', { name: /采用推荐/ }).waitFor();
-    assert.match(await page.getByRole('list', {name:'AI 推荐变量'}).innerText(), /改善完成时间.*任务编码.*task_code/);
-    assert.equal(calls, 1);
+    assert.equal(calls, 0);
     await page.getByLabel('按筛选记录向右填充').check();
     await page.getByLabel('本行筛选字段').selectOption('item');
     await page.getByLabel('本行筛选值').fill('台账');
@@ -67,7 +53,8 @@ test('推荐等待期间手动绑定，查核表按行横向填充并在线修�
     const report = page.getByRole('table', { name: '本次报表' });
     const cell = (addr) => report.locator('[data-address="' + addr + '"]');
     await cell('R6').getByText('34', { exact: true }).waitFor();
-    assert.equal(await cell('S6').count(), 0);
+    assert.equal(await cell('W6').innerText(), '39');
+    assert.equal(await cell('X6').count(), 0);
     assert.equal(await cell('F6').innerText(), '22');
     assert.equal(await cell('F5').innerText(), '改善完成时间');
     assert.equal(await cell('E5').innerText(), '改善措施');
@@ -126,7 +113,7 @@ test('推荐等待期间手动绑定，查核表按行横向填充并在线修�
   }
 });
 
-test('相同表头默认横向填充，推荐失败时仍能绑定和生成', async () => {
+test('相同表头默认横向填充，不调用 AI 匹配即可生成', async () => {
   const browser = await chromium.launch({ channel: 'chrome' });
   try {
     const page = await browser.newPage();
@@ -162,7 +149,6 @@ test('相同表头默认横向填充，推荐失败时仍能绑定和生成', as
     await page.getByLabel('单元格文字').fill('查核问题点');
     await page.getByRole('button', { name: '应用文字', exact: true }).click();
     await page.getByRole('button', { name: '绑定变量', exact: true }).click();
-    await page.getByRole('button', { name: '重试推荐' }).waitFor();
     await page.getByRole('button', { name: '编辑 D5', exact: true }).click();
     assert.equal(await page.getByLabel('按筛选记录向右填充').isChecked(), true);
     const binding = page.getByRole('combobox', { name: '绑定来源字段' });
@@ -180,14 +166,7 @@ test('相同表头默认横向填充，推荐失败时仍能绑定和生成', as
     assert.equal(await report.locator('[data-address="D6"]').innerText(), '0');
     assert.equal(await report.locator('[data-address="E6"]').innerText(), '2');
     assert.equal(await report.locator('[data-address="G6"]').count(), 0);
-    assert.equal(calls, 1);
-    await page.unroute('**/api/inspection-mapping');
-    await page.route('**/api/inspection-mapping', route=>route.fulfill({json:{}}));
-    await page.getByRole('button',{name:'重试推荐'}).click();
-    await page.getByText('AI 未匹配到可推荐的变量').waitFor();
-    const again=page.waitForRequest(req=>req.url().endsWith('/api/inspection-mapping'));
-    await page.getByRole('button',{name:'重新调用 AI'}).click();
-    await again;
+    assert.equal(calls, 0);
   } finally {
     await browser.close();
   }

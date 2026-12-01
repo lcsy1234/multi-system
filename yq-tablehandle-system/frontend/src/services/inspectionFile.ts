@@ -47,7 +47,8 @@ export async function openInspectionFile(file: File) {
     await sql(`SELECT ${columns} FROM ${table} LIMIT 0`);
     const [[count]] = await sql(`SELECT COUNT(*) FROM ${table}`);
     const meta: SourceMeta = {id:table, name:file.name, fields, count:Number(count)};
-    return {meta, async query(filters: Filter[], word: string) {
+    return {meta, async query(filters: Filter[], word: string, limit = 20, offset = 0) {
+      if (!Number.isInteger(limit) || limit < 1 || limit > 100) throw Error('每次最多读取 100 条明细');
       const conditions: string[] = [];
       const params: string[] = [];
       for (const filter of filters) {
@@ -61,7 +62,7 @@ export async function openInspectionFile(file: File) {
       }
       const from = ` FROM ${table}` + (conditions.length ? ` WHERE ${conditions.join(' AND ')}` : '');
       const total = conditions.length ? Number((await sql('SELECT COUNT(*)'+from,params))[0][0]) : meta.count;
-      const rows = (await sql(`SELECT ${columns}${from} ORDER BY task_code LIMIT 20`,params)).map(row => ({source:table, code:String(row[keys.indexOf('task_code')]), date:String(row[keys.indexOf('first_exec_time')]).split(' ')[0], values:row.map(String)}));
+      const rows = (await sql(`SELECT ${columns}${from} ORDER BY task_code, rowid LIMIT ? OFFSET ?`,[...params,String(limit),String(offset)])).map(row => ({source:table, code:String(row[keys.indexOf('task_code')]), date:String(row[keys.indexOf('first_exec_time')]).split(' ')[0], values:row.map(value=>String(value ?? ''))}));
       return {count:total,rows};
     }, async choices(requested: string[], word: string) {
       const entries = await Promise.all(requested.map(async key => {

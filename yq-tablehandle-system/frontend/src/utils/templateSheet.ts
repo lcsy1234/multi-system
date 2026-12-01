@@ -1,5 +1,6 @@
 import { strFromU8, strToU8, unzipSync, zipSync } from "fflate";
 import { format } from "ssf";
+import { detailFormula } from './detailFormula';
 import type { CSSProperties } from "react";
 
 const main = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
@@ -113,6 +114,7 @@ type ViewCell = {
   colSpan?: number;
 };
 export type SheetView = {
+  detailExpansion?: {prototype:number;end?:number;extra:number};
   path: string;
   name: string;
   widths: number[];
@@ -268,8 +270,11 @@ export async function openSheets(original: Blob) {
   if (original.size > 8 * 1024 * 1024)
     throw Error("请选择不超过 8 MB 的 XLSX 模板原件");
   let total = 0;
+  let archiveSize=0;
   const parts = unzipSync(new Uint8Array(await original.arrayBuffer()), {
     filter: (entry) => {
+      archiveSize+=entry.originalSize;
+      if(archiveSize>64*1024*1024) throw Error('模板解压后过大');
       if (
         !/^xl\/(workbook\.xml|_rels\/workbook\.xml\.rels|styles\.xml|sharedStrings\.xml|worksheets\/[^/]+\.xml)$/.test(
           entry.name,
@@ -330,11 +335,66 @@ export async function exportWorkbook(original: Blob, sheets: SheetView[], values
     if (total > 64 * 1024 * 1024) throw Error("模板解压后过大");
     return true;
   } });
+  if(sheets.some(sheet=>sheet.detailExpansion?.extra)) {
+    for(const sheet of sheets) if(sheet.rows.some(row=>row.cells.some(cell=>cell.formulaText?.includes('!')))) throw Error('跨表引用无法安全随明细展开，请调整模板后生成');
+    if(Object.keys(parts).some(path=>/^xl\/(charts|pivotTables|externalLinks)\//.test(path))) throw Error('模板含图表、透视表或外部链接，暂不支持安全展开明细');
+  }
   for (const sheet of sheets) {
     const changes = Object.entries({...values[sheet.name], ...manual?.[sheet.name]});
-    if (!changes.length) continue;
+    if (!changes.length && !sheet.detailExpansion?.extra) continue;
     const xml = parseXml(parts[sheet.path]);
     const data = elements(xml, "sheetData")[0];
+    if (sheet.detailExpansion?.extra) {
+      const {prototype,extra,end=prototype} = sheet.detailExpansion;
+      const height=end-prototype+1;
+      const relPath=sheet.path.replace(/([^/]+)$/, '_rels/$1.rels');
+      if(elements(xml,'drawing').length && parts[relPath]) {
+        const links=Array.from(parseXml(parts[relPath]).getElementsByTagNameNS('*','Relationship'));
+        for(const link of links.filter(item=>attr(item,'Type').endsWith('/drawing'))) {
+          const path=new URL(attr(link,'Target'),`https://local.invalid/${sheet.path}`).pathname.slice(1);
+          const drawing=parseXml(parts[path]);
+          if(Array.from(drawing.getElementsByTagNameNS('*','row')).some(anchor=>Number(anchor.textContent)+1>=prototype)) throw Error(`${sheet.name}：图片覆盖明细区或表尾，暂不支持安全移动，请将图片移至表头`);
+        }
+      }
+      for (const name of ['tableParts','conditionalFormatting','dataValidations','autoFilter','hyperlinks']) if(elements(xml,name).length) throw Error(`${sheet.name}：明细展开暂不支持 ${name}，请调整模板`);
+      const shift = (address:string, offset:number) => address.replace(/\d+$/, number=>String(Number(number)+offset));
+      const moveRow = (row:Element,offset:number,copyOffset:number) => {
+        const footer=Number(attr(row,'r'))>end;
+        row.setAttribute('r',String(Number(attr(row,'r'))+offset));
+        for (const cell of elements(row,'c')) {
+          cell.setAttribute('r',shift(attr(cell,'r'),offset));
+          const formula=first(cell,'f');
+          if(formula) {
+            if(formula.hasAttribute('t')) throw Error(`${sheet.name}：暂不支持展开共享或数组公式`);
+            formula.textContent=detailFormula(formula.textContent ?? '',end,extra,copyOffset,footer);
+            first(cell,'v')?.remove();
+          }
+        }
+      };
+      const originals=elements(data,'row');
+      const band=originals.filter(row=>Number(attr(row,'r'))>=prototype && Number(attr(row,'r'))<=end);
+      const next=originals.find(row=>Number(attr(row,'r'))>end) ?? null;
+      for(let offset=height;offset<=extra;offset+=height) for(const row of band) {
+        const copy=row.cloneNode(true) as Element; moveRow(copy,offset,offset); data.insertBefore(copy,next);
+      }
+      for (const row of originals) {
+        const number = Number(attr(row,'r'));
+        moveRow(row,number>end ? extra : 0,0);
+      }
+      for (const merge of elements(xml,'mergeCell')) {
+        const range = attr(merge,'ref').split(':');
+        const [top,bottom]=range.map(address=>coords(address).row);
+        if ((top<prototype && bottom>=prototype)||(top<=end && bottom>end)) throw Error(`${sheet.name}：合并区域 ${range.join(':')} 跨越明细区边界，请重新选择完整行组`);
+        if (top>=prototype && bottom<=end) {
+          for(let offset=height;offset<=extra;offset+=height) {
+            const copy=merge.cloneNode(true) as Element; copy.setAttribute('ref',range.map(address=>shift(address,offset)).join(':')); merge.parentNode!.appendChild(copy);
+          }
+        } else merge.setAttribute('ref',range.map(address=>coords(address).row>end ? shift(address,extra) : address).join(':'));
+      }
+      const merges=elements(xml,'mergeCells')[0];
+      merges?.setAttribute('count',String(elements(merges,'mergeCell').length));
+      elements(xml,'dimension')[0]?.setAttribute('ref',`A1:${sheet.lastColumn}${sheet.rows.length}`);
+    }
     const rows = new Map(elements(data, "row").map(row => [Number(attr(row, "r")), row]));
     const cells = new Map(elements(data, "c").map(cell => [attr(cell, "r"), cell]));
     const copies = sheet.rows.flatMap(row=>row.cells.filter(cell=>cell.styleSource));

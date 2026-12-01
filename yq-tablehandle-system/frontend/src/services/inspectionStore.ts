@@ -21,6 +21,7 @@ export type InspectionRecord = {
 export type FilterChoice = { value: string; label: string };
 
 export const executionField = "first_exec_time";
+export const reportRecordLimit = 100;
 const timeFields = new Set([executionField, "stat_date", "pkg_plan_start_time", "pkg_push_time", "pkg_almost_timeout_time", "pkg_timeout_time", "pkg_finish_time", "task_created_at", "task_updated_at", "plan_start_time", "push_time", "almost_timeout_time", "timeout_time", "finish_time", "last_finish_time", "item_updated_at", "abnormal_order_created_at", "abnormal_order_updated_at"]);
 export const isTimeField = (key: string) => timeFields.has(key);
 export function displayValue(key: string, value: string) {
@@ -44,6 +45,7 @@ export function sourceDay(raw: string | undefined) {
 }
 
 export type InspectionPeriod = "不限" | "当天" | "本周" | "本月" | "本年";
+export type ExecutionRange = {start:string; end:string};
 
 export function periodBounds(period: InspectionPeriod) {
   if (period === "不限") return;
@@ -76,13 +78,14 @@ export const currentSource = () => inspectionRequest<SourceMeta>("meta", {});
 export const readFilterChoices = (keys: string[], keyword: string, signal: AbortSignal) =>
   fileSource ? fileSource.choices(keys, keyword) : inspectionRequest<Record<string, FilterChoice[]>>("choices", {keys, keyword}, signal);
 
-export function inspectRecords(period: InspectionPeriod, keys: string[], values: Record<string,string>, signal: AbortSignal | undefined, keyword: string, rowFilter?: {key:string;value:string}) {
+export function inspectRecords(period: InspectionPeriod | ExecutionRange, keys: string[], values: Record<string,string>, signal: AbortSignal | undefined, keyword: string, rowFilter?: {key:string;value:string}, limit = 20, offset = 0) {
   const conditions = keys.map(key => ({key, value: values[key]}));
-  conditions.push({key: executionField, value: period});
-  const filters = conditions.filter(({key,value}) => value && !(isTimeField(key) && value === "不限")).map(({key,value}) => {
+  if (typeof period === 'string') conditions.push({key: executionField, value: period});
+  const filters: {key:string;start?:string;end?:string;value?:string}[] = conditions.filter(({key,value}) => value && !(isTimeField(key) && value === "不限")).map(({key,value}) => {
     const bounds = isTimeField(key) && periodBounds(value as InspectionPeriod);
     return bounds ? {key, start: bounds[0], end: bounds[1]} : {key, value};
   });
-  if (fileSource) return fileSource.query(rowFilter ? [...filters,rowFilter] : filters,keyword);
-  return inspectionRequest<{rows: InspectionRecord[]; count: number}>("query", {filters:rowFilter ? [...filters,rowFilter] : filters, keyword}, signal);
+  if (typeof period !== 'string') filters.push({key:executionField,...period});
+  if (fileSource) return fileSource.query(rowFilter ? [...filters,rowFilter] : filters,keyword,limit,offset);
+  return inspectionRequest<{rows: InspectionRecord[]; count: number}>("query", {filters:rowFilter ? [...filters,rowFilter] : filters, keyword, limit, offset}, signal);
 }

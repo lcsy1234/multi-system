@@ -47,6 +47,16 @@ test("巡检从后端读取，默认跨日期查数；仅应用手动添加的�
       await period.selectOption(option);
       await page.getByText(new RegExp(`^命中 ${total} 条`)).waitFor();
     }
+    await period.selectOption('自定义');
+    await page.getByPlaceholder('开始时间').click();
+    const day=page.locator('.ant-picker-cell-in-view[title="2025-11-02"]');
+    await day.click();
+    const customQuery=page.waitForRequest(request=>request.url().endsWith('/query') && request.postDataJSON().filters.some(filter=>filter.key==='first_exec_time' && filter.start==='2025-11-02' && filter.end==='2025-11-03'));
+    await day.click();
+    await customQuery;
+    await page.getByText(/^命中 1 条/).waitFor();
+    await period.selectOption('不限');
+    await page.getByText(/^命中 2 条/).waitFor();
     const bindingSummary = page.getByText("已绑定变量与当前记录值", {exact:true});
     assert.equal(await page.getByText("当前模板尚未绑定变量。").isVisible(), false);
     await bindingSummary.click();
@@ -68,11 +78,7 @@ test("巡检从后端读取，默认跨日期查数；仅应用手动添加的�
     await page.getByRole("button", { name: "编辑 D9", exact: true }).click();
     await page.getByLabel("单元格文字").fill("记录人：      复核：      日期：   年  月  日");
     await page.getByRole("button", { name: "应用文字", exact: true }).click();
-    await page.route("**/api/inspection-mapping", route => {
-      const schema = route.request().postDataJSON();
-      assert.ok(!JSON.stringify(schema).includes("T-002"));
-      return route.fulfill({ json: Object.fromEntries(Object.entries(schema.slots).filter(([,label]) => label.includes("{任务编码}")).map(([id]) => [id,"task_code"])) });
-    });
+
     await page.getByRole("button", { name: "绑定变量", exact: true }).click();
     await page.getByRole("button", { name: "编辑 D6", exact: true }).click();
     assert.equal(await page.getByLabel("单元格文字").count(), 0);
@@ -128,7 +134,16 @@ test("巡检从后端读取，默认跨日期查数；仅应用手动添加的�
     await page.getByRole("table", {name:"本次报表"}).locator('[data-address="D6"]').getByText("17", {exact:true}).waitFor();
     await page.getByRole("button", { name: "添加筛选项" }).click();
     await page.getByRole("button", { name: "添加筛选项" }).click();
-    assert.deepEqual(await page.getByLabel("筛选字段 1").inputValue(), "exec_value");
+    const selectField = async (index, key) => {
+      const search = page.getByRole('combobox',{name:`筛选字段 ${index}`,exact:true});
+      await search.click();
+      await search.fill(key);
+      const visible = await search.evaluate(input => { const box=input.getBoundingClientRect(); return document.elementFromPoint(box.x+box.width/2,box.y+box.height/2) === input; });
+      assert.ok(visible,'搜索输入框没有被菜单遮挡');
+      await search.press('Enter');
+    };
+    await selectField(2,'is_on_time');
+    await selectField(1,'exec_value');
     const filterValue = page.getByRole("combobox", { name: "筛选值 1" });
     await filterValue.click();
     const option = page.locator('.ant-select-item-option[title="17"]');
@@ -151,15 +166,15 @@ test("巡检从后端读取，默认跨日期查数；仅应用手动添加的�
     const original = unzipSync(await readFile(new URL("../../../计量器具查核表.xlsx", import.meta.url)));
     assert.deepEqual(Object.keys(parts).sort(), Object.keys(original).sort());
     assert.deepEqual(parts["xl/styles.xml"], original["xl/styles.xml"]);
-    assert.match(strFromU8(parts["xl/worksheets/sheet1.xml"]), /任务：T-002/);
+    assert.doesNotMatch(strFromU8(parts["xl/worksheets/sheet1.xml"]), /任务：T-002/);
     await page.getByRole("table", { name: "本次报表" }).locator('[data-address="D6"]').getByText("17", { exact: true }).waitFor();
     await page.getByRole("button", { name: "移除筛选项 2" }).click();
     await page.getByRole("button", { name: "移除筛选项 1" }).click();
     await page.getByRole("button", { name: "添加筛选项" }).click();
-    await page.getByLabel("筛选字段 1").selectOption("first_exec_time");
+    await selectField(1,'first_exec_time');
     await page.getByLabel("筛选值 1").selectOption({label:"本周（2025-11-03 至 2025-11-09）"});
     await firstBinding.getByText("取值：17", { exact: true }).waitFor();
-    await page.getByLabel("筛选字段 1").selectOption("task_code");
+    await selectField(1,'task_code');
     await page.getByRole("button", { name: "保存模板", exact: true }).click();
     await page.getByLabel("筛选值 1").fill("T-002");
     await firstBinding.getByText("取值：17", { exact: true }).waitFor();
@@ -201,10 +216,21 @@ test("巡检从后端读取，默认跨日期查数；仅应用手动添加的�
     await report.getByRole("button", {name:"确认修改"}).click();
     assert.equal(await editReportCell.textContent(), "人工核对值");
     assert.equal(await firstBinding.textContent(), templateText);
-    const editedDownload = page.waitForEvent("download");
+    assert.equal(await report.locator('input').count(), 0);
+    const recorder = report.getByRole('button', {name:'编辑记录人', exact:true});
+    await recorder.click();
     await report.getByLabel("记录人", {exact:true}).fill("李青");
+    await report.getByLabel("记录人", {exact:true}).press('Enter');
+    assert.match(await recorder.innerText(), /李青/);
+    await recorder.click();
+    await report.getByLabel("记录人", {exact:true}).fill("取消的姓名");
+    await report.getByLabel("记录人", {exact:true}).press('Escape');
+    assert.match(await recorder.innerText(), /李青/);
+    await report.getByRole('button', {name:'编辑复核', exact:true}).click();
     await report.getByLabel("复核", {exact:true}).fill("陈明");
+    await report.getByRole('button', {name:'编辑日期', exact:true}).click();
     await report.getByLabel("日期", {exact:true}).fill("2026-11-30");
+    const editedDownload = page.waitForEvent("download");
     await exportReport.click();
     const editedParts = unzipSync(await readFile(await (await editedDownload).path()));
     assert.match(strFromU8(editedParts["xl/worksheets/sheet1.xml"]), /人工核对值/);

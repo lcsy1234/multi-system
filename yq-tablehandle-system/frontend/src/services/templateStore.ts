@@ -9,6 +9,7 @@ export type TemplateDraft = {
   recommendationCache?: Record<string,Record<string,string>>;
   repeats?: Record<string, Record<string, {key:string; value:string}>>;
   filterFields?: string[];
+  detailBands?: Record<string,{start:number;end:number}>;
 };
 
 async function database(): Promise<IDBDatabase> {

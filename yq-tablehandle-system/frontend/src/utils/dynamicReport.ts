@@ -1,9 +1,8 @@
 import type { CellBinding, TemplateDraft } from '../services/templateStore';
-import type { InspectionRecord } from '../services/inspectionStore';
+import { reportRecordLimit as recordColumnLimit, type InspectionRecord } from '../services/inspectionStore';
 import type { SourceSelection } from '../types/sourceSelection';
 import { colName, coords, type SheetView } from './templateSheet';
 
-export const recordColumnLimit = 13;
 
 export async function fillDynamicRows(
   sheets: SheetView[],
@@ -44,6 +43,7 @@ export async function fillDynamicRows(
         }
         ({ rows: records, count } = await pending);
       }
+      if (records.length < Math.min(count,recordColumnLimit)) throw Error(`${sheet.name} ${address} 明细读取不完整，请重试。`);
       if (count > recordColumnLimit)
         notes.push(`${sheet.name} ${address} 命中 ${count} 条，已填前 ${recordColumnLimit} 条`);
       if (!count) {

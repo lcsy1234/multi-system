@@ -1,14 +1,16 @@
 import { useEffect, useState } from "react";
 import { filePreview } from "../../services/inspectionFile";
 import styles from "./InspectionSource.module.less";
-import { AutoComplete, Button, Input } from "antd";
+import { AutoComplete, Button, DatePicker, Input, Select } from "antd";
+import type { Moment } from 'moment';
 import {
   currentSource, selectInspectionFile,
-  displayValue, executionField, isTimeField, periodBounds,
+  displayValue, executionField, isTimeField, periodBounds, reportRecordLimit,
   inspectRecords,
   readFilterChoices,
   type FilterChoice,
   type InspectionPeriod,
+  type ExecutionRange,
   type InspectionRecord,
   type SourceMeta,
 } from "../../services/inspectionStore";
@@ -24,12 +26,13 @@ function periodOptions() {
 }
 
 export default function InspectionSource({
-  onSelection, onSource,
-  boundKeys, previewBindings, filterFields, onFiltersChange, templateId,
+  onSelection, onSource, matrixMode, detailMode,
+  previewBindings, filterFields, onFiltersChange, templateId,
 }: {
   onSource: (source:SourceMeta)=>void;
+  matrixMode: boolean;
+  detailMode: boolean;
   onSelection: (selection?: SourceSelection) => void;
-  boundKeys: Set<string>;
   previewBindings: { key: string; field: string; location: string }[];
   filterFields: string[];
   onFiltersChange: (fields: string[]) => void;
@@ -37,7 +40,10 @@ export default function InspectionSource({
 }) {
   const [opening, setOpening] = useState(false);
   const [values, setValues] = useState<Record<string, string>>({});
-  const [period, setPeriod] = useState<InspectionPeriod>("不限");
+  const [period, setPeriod] = useState<InspectionPeriod | '自定义'>("不限");
+  const [range,setRange] = useState<ExecutionRange>();
+  const [dates,setDates] = useState<[Moment,Moment] | null>(null);
+  const [withTime,setWithTime] = useState(false);
   const [choices, setChoices] = useState<Record<string, FilterChoice[]>>({});
   const [search, setSearch] = useState("");
   const [keyword, setKeyword] = useState("");
@@ -49,7 +55,7 @@ export default function InspectionSource({
     }>(),
     [sample, setSample] = useState(0);
   const [confirmed, setConfirmed] = useState("");
-  useEffect(() => { setValues({}); setPeriod("不限"); setKeyword(""); }, [templateId, source?.id]);
+  useEffect(() => { setValues({}); setPeriod("不限"); setRange(undefined); setDates(null); setKeyword(""); }, [templateId, source?.id]);
   useEffect(() => {
     setChoices({});
     const categorical = filterFields.filter(key => !isTimeField(key));
@@ -74,7 +80,10 @@ export default function InspectionSource({
       live = false;
     };
   }, [onSource]);
-  const queryRow = (key:string,value:string) => inspectRecords(period,filterFields,values,undefined,keyword,{key,value});
+  const incompleteRange = period === '自定义' && !range;
+  const effectivePeriod = period === '自定义' ? range ?? '不限' : period;
+  const loadRows = (limit:number,offset=0) => inspectRecords(effectivePeriod,filterFields,values,undefined,keyword,undefined,limit,offset);
+  const queryRow = (key:string,value:string) => inspectRecords(effectivePeriod,filterFields,values,undefined,keyword,{key,value},reportRecordLimit);
   useEffect(() => {
     let live = true;
     setResult(undefined);
@@ -83,13 +92,13 @@ export default function InspectionSource({
     onSelection(undefined);
     const controller = new AbortController();
     const timer = window.setTimeout(() => {
-      if (!source) return;
-      inspectRecords(period, filterFields, values, controller.signal, keyword)
+      if (!source || incompleteRange) return;
+      inspectRecords(effectivePeriod, filterFields, values, controller.signal, keyword)
         .then((next) => {
           if (live) {
             setResult(next);
             onSelection({
-              meta: source, rows:next.rows, queryRow,
+              meta: source, rows:next.rows, queryRow, loadRows,
               row: next.count === 1 ? next.rows[0] : undefined,
               count: next.count,
             });
@@ -104,10 +113,10 @@ export default function InspectionSource({
       clearTimeout(timer);
       controller.abort();
     };
-  }, [source, period, onSelection, filterFields, values, keyword]);
+  }, [source, effectivePeriod, incompleteRange, onSelection, filterFields, values, keyword]);
   const record = result?.rows[sample];
   const taskNameIndex = source?.fields.findIndex(field => field.key === "task_name") ?? -1;
-  const available = source?.fields.filter(field => boundKeys.has(field.key)) ?? [];
+  const available = source?.fields ?? [];
   const unused = available.filter(field => !filterFields.includes(field.key));
   const nextField = unused.find(field => !isTimeField(field.key) && field.key !== "task_code") ?? unused[0];
   function replaceFilter(oldKey: string, newKey?: string) {
@@ -141,18 +150,37 @@ export default function InspectionSource({
             {source.name} · <span>共 {source.count} 条巡检记录</span>
           </p>
           <section aria-label="变量筛选">
-            <h4>变量筛选</h4>
+            <h4>ADS 数据筛选</h4>
+            <details><summary>查看 ADS 字段和样例值</summary>
+              <div className={styles.previewScroll}><table aria-label="ADS 字段和样例值"><thead><tr><th>字段名称</th><th>字段编码</th><th>当前结果中的样例值</th><th>筛选项</th></tr></thead>
+                <tbody>{available.map((field,index) => <tr key={field.key}><td>{field.label}</td><td><code>{field.key}</code></td>
+                  <td>{[...new Set(result?.rows.map(row => displayValue(field.key,row.values[index] ?? '')).filter(Boolean))].slice(0,3).join('、') || '—'}</td>
+                  <td><Button disabled={!templateId || filterFields.includes(field.key)} onClick={() => onFiltersChange([...filterFields,field.key])}>{filterFields.includes(field.key) ? '已添加' : '加入筛选'}</Button></td>
+                </tr>)}</tbody></table></div>
+            </details>
             <label>巡检执行时间范围（{executionField}）
-              <select value={period} onChange={event => setPeriod(event.target.value as InspectionPeriod)}>
-                {periodOptions()}
+              <select value={period} onChange={event => setPeriod(event.target.value as typeof period)}>
+                {periodOptions()}<option>自定义</option>
               </select>
             </label>
+            {period === '自定义' && <div className={styles.filterRow}>
+              <DatePicker.RangePicker value={dates} showTime={withTime} format={withTime ? 'YYYY-MM-DD HH:mm:ss' : 'YYYY-MM-DD'}
+                placeholder={['开始时间','结束时间']} onChange={next=>{
+                  const start=next?.[0], end=next?.[1];
+                  setDates(start && end ? [start,end] : null);
+                  const format=withTime ? 'YYYY-MM-DD HH:mm:ss' : 'YYYY-MM-DD';
+                  setRange(start && end ? {start:start.format(format),end:end.clone().add(1,withTime ? 'second' : 'day').format(format)} : undefined);
+                }} />
+              <label><input type="checkbox" checked={withTime} onChange={event=>{setWithTime(event.target.checked);setRange(undefined);setDates(null);}} /> 精确到秒</label>
+              {incompleteRange && <span>请选择开始和结束时间。</span>}
+            </div>}
             <p>{available.length ? "时间字段按北京时间选择范围，本周为周一至周日；其他字段可搜索名称或编码。多项条件须同时匹配。" : "请选择模板以配置筛选项。"}</p>
-            {filterFields.map((key, index) => <div className="example-row" key={key}>
-              <label>筛选字段 {index + 1}<select defaultValue={key} onChange={event => replaceFilter(key, event.target.value)}>
-                {!available.some(field => field.key === key) && <option value={key}>{key}（数据源中不存在）</option>}
-                {available.filter(field => field.key === key || !filterFields.includes(field.key)).map(field => <option key={field.key} value={field.key}>{field.label} · {field.key}</option>)}
-              </select></label>
+            {filterFields.map((key, index) => <div className={styles.filterRow} key={key}>
+              <div><label htmlFor={`inspection-field-${index}`}>筛选字段 {index + 1}</label>
+                <Select id={`inspection-field-${index}`} className={styles.fieldSearch} showSearch listHeight={192}
+                  value={key} onChange={next => replaceFilter(key,next)} optionFilterProp="label" notFoundContent="没有匹配的字段"
+                  options={available.filter(field => field.key === key || !filterFields.includes(field.key)).map(field => ({value:field.key,label:`${field.label} · ${field.key}`}))} />
+              </div>
               <div><label htmlFor={`inspection-value-${index}`}>筛选值 {index + 1}</label>
                 {isTimeField(key) ? <select id={`inspection-value-${index}`} value={values[key] || "不限"} onChange={event => setValues({ ...values, [key]: event.target.value })}>{periodOptions()}</select> : <AutoComplete id={`inspection-value-${index}`} className={styles.filterValue} allowClear showArrow
                   placeholder="请选择，或输入名称 / 编码" value={values[key] ?? ""} onFocus={() => setSearch("")}
@@ -176,7 +204,7 @@ export default function InspectionSource({
             <>
               <p>
                 命中 {result.count} 条。
-                {result.count > 1
+                {detailMode ? `本次填入 ${result.count} 行，每条记录一行；下方仅供预览。` : matrixMode ? `本次填入 ${Math.min(result.count,reportRecordLimit)} 条，每条记录按执行时间展开一列，预览不会改变结果范围。` : result.count > 1
                   ? `可从下方 ${result.rows.length} 条候选中选用一条，或继续筛选。`
                   : ""}
               </p>
@@ -188,7 +216,7 @@ export default function InspectionSource({
                   onChange={(event) => {
                     setSample(Number(event.target.value));
                     setConfirmed("");
-                    onSelection({ meta: source, rows:result.rows, queryRow, count: result.count });
+                    onSelection({ meta: source, rows:result.rows, queryRow, loadRows, count: result.count });
                   }}
                 >
                   {result.rows.map((row, index) => (
@@ -198,10 +226,10 @@ export default function InspectionSource({
                   ))}
                 </select>
               </label>
-              {result.count > 1 && record && <div>
+              {!detailMode && !matrixMode && result.count > 1 && record && <div>
                 <Button htmlType="button" disabled={confirmed === record.code} onClick={() => {
                   setConfirmed(record.code);
-                  onSelection({ meta: source, rows:result.rows, queryRow, count: result.count, row: record });
+                  onSelection({ meta: source, rows:result.rows, queryRow, loadRows, count: result.count, row: record });
                 }}>选用这条记录</Button>
                 {confirmed && <span role="status"> 本次报表使用：{confirmed}</span>}
               </div>}

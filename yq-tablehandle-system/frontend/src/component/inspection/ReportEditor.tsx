@@ -2,7 +2,7 @@ import { useState } from "react";
 import { Button, Input, Select } from "antd";
 import type { GeneratedReport } from "../../types/inspectionReport";
 import { exportWorkbook } from "../../utils/templateSheet";
-import { parseManualFields, formatManualFields } from "../../utils/manualReportFields";
+import { parseManualFields, formatManualField, formatManualFields } from "../../utils/manualReportFields";
 import Sheet from "./Sheet";
 import { downloadFile } from "../../utils/download";
 import styles from "./ReportEditor.module.less";
@@ -11,6 +11,7 @@ export default function ReportEditor({ report, initialIndex }: { report: Generat
   const [index, setIndex] = useState(initialIndex);
   const [changes, setChanges] = useState<Record<string, Record<string, string>>>({});
   const [manualInputs, setManualInputs] = useState<Record<string, string[]>>({});
+  const [activeField, setActiveField] = useState<{ key: string; position: number }>();
   const [edit, setEdit] = useState<{ address: string; text: string }>();
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
@@ -23,14 +24,31 @@ export default function ReportEditor({ report, initialIndex }: { report: Generat
     if(changes[sheet.name]?.[address] !== undefined && !manualInputs[JSON.stringify([sheet.name,address])]) return null;
     const key = JSON.stringify([sheet.name, address]);
     const current = manualInputs[key] ?? fields.map(() => "");
-    return <span><Button onClick={()=>setEdit({address,text:values[address] ?? originalText})}>编辑整格</Button>{fields.map((field, position) => <label key={position} className={styles.manualField}>
-      {field[1]}{field[2]}<Input aria-label={field[1]} type={field[1] === "日期" ? "date" : "text"}  value={current[position]} onChange={event => {
-        const next = current.map((value, index) => index === position ? event.target.value : value);
+    return <span>{template.slice(0, fields[0].index)}{fields.map((field, position) => {
+      const active = activeField?.key === key && activeField.position === position;
+      const display = formatManualField(field, current[position]);
+      function finish(value: string) {
+        const next = current.map((previous, index) => index === position ? value : previous);
         setManualInputs(previous => ({...previous, [key]:next}));
         const text = formatManualFields(template, fields, next);
         setChanges(previous => ({...previous, [sheet.name]: {...previous[sheet.name], [address]:text}}));
-      }} />
-    </label>)}</span>;
+        setActiveField(undefined);
+      }
+      return <span key={position} className={styles.manualField}>
+        <button type="button" aria-label={`编辑${field[1]}`} disabled={!!edit} tabIndex={active ? -1 : 0}
+          onClick={() => setActiveField({key, position})}>{display}</button>
+        {active && <input autoFocus aria-label={field[1]} type={field[1] === "日期" ? "date" : "text"}
+          style={{left: `${field[1].length + 1}em`}} defaultValue={current[position]}
+          onBlur={event => finish(event.currentTarget.value)} onKeyDown={event => {
+            if (event.nativeEvent.isComposing) return;
+            if (event.key === 'Enter') event.currentTarget.blur();
+            if (event.key === 'Escape') {
+              event.currentTarget.value = current[position];
+              event.currentTarget.blur();
+            }
+          }} />}
+      </span>;
+    })}</span>;
   }
   const missing = report.missing.filter(item => !Object.entries(changes).some(([name, cells]) => Object.entries(cells).some(([address, value]) => value.trim() && (item === `${name} ${address}` || item.startsWith(`${name} ${address}（`)))));
   async function download() {

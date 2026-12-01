@@ -23,6 +23,8 @@ type inspectionQuery struct {
 	Filters []struct{ Key, Value, Start, End string }
 	Keyword string
 	Keys    []string
+	Limit   int
+	Offset  int
 }
 
 func bindInspections(group *ghttp.RouterGroup) {
@@ -144,7 +146,17 @@ func bindInspections(group *ghttp.RouterGroup) {
 			if len(columns) == 0 {
 				return nil, errors.New("巡检表缺少字段")
 			}
-			rows, err := db.QueryContext(ctx, "SELECT "+strings.Join(columns, ",")+from+" ORDER BY task_code LIMIT 20", args...)
+			limit := input.Limit
+			if limit == 0 {
+				limit = 20
+			}
+			if limit < 1 || limit > 100 {
+				return nil, apiError{400, "每次最多读取 100 条明细"}
+			}
+			if input.Offset < 0 {
+				return nil, apiError{400, "分页起点不能为负数"}
+			}
+			rows, err := db.QueryContext(ctx, "SELECT "+strings.Join(columns, ",")+from+" ORDER BY task_code, rowid LIMIT ? OFFSET ?", append(args, limit, input.Offset)...)
 			if err != nil {
 				return nil, err
 			}
