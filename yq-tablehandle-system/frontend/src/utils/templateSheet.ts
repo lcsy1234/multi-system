@@ -25,7 +25,7 @@ function parseXml(bytes: Uint8Array | undefined) {
   return xml;
 }
 
-function coords(address: string) {
+export function coords(address: string) {
   const match = /^([A-Z]{1,3})([1-9]\d{0,6})$/.exec(address);
   if (!match) throw Error("工作表包含无效坐标");
   return {
@@ -37,7 +37,7 @@ function coords(address: string) {
   };
 }
 
-function colName(column: number): string {
+export function colName(column: number): string {
   return (
     (column > 26 ? colName(Math.floor((column - 1) / 26)) : "") +
     String.fromCharCode(65 + ((column - 1) % 26))
@@ -106,6 +106,8 @@ type ViewCell = {
   address: string;
   text: string;
   formula: boolean;
+  formulaText?: string;
+  styleSource?: string;
   style: CSSProperties;
   rowSpan?: number;
   colSpan?: number;
@@ -135,6 +137,10 @@ export function bindingTargets(sheet: SheetView, addresses: string[], edits: Rec
       const {row, col} = coords(address);
       const below = colName(col) + (row + (cell.rowSpan ?? 1));
       if (writable(below)) targets.set(address, below);
+      else {
+        const right=colName(col+(cell.colSpan ?? 1))+row;
+        if(writable(right)) targets.set(address,right);
+      }
     }
   }
   return targets;
@@ -205,6 +211,7 @@ function sheetView(
       address,
       text,
       formula: !!first(cell, "f"),
+      formulaText: first(cell, "f")?.textContent ?? undefined,
       style: config?.style || {},
     });
   }
@@ -316,7 +323,7 @@ export async function openSheets(original: Blob) {
   return views;
 }
 
-export async function exportWorkbook(original: Blob, sheets: SheetView[], values: Record<string, Record<string, string>>) {
+export async function exportWorkbook(original: Blob, sheets: SheetView[], values: Record<string, Record<string, string>>, manual?: Record<string,Record<string,string>>) {
   let total = 0;
   const parts = unzipSync(new Uint8Array(await original.arrayBuffer()), { filter(entry) {
     total += entry.originalSize;
@@ -324,12 +331,39 @@ export async function exportWorkbook(original: Blob, sheets: SheetView[], values
     return true;
   } });
   for (const sheet of sheets) {
-    const changes = Object.entries(values[sheet.name]);
+    const changes = Object.entries({...values[sheet.name], ...manual?.[sheet.name]});
     if (!changes.length) continue;
     const xml = parseXml(parts[sheet.path]);
     const data = elements(xml, "sheetData")[0];
     const rows = new Map(elements(data, "row").map(row => [Number(attr(row, "r")), row]));
     const cells = new Map(elements(data, "c").map(cell => [attr(cell, "r"), cell]));
+    const copies = sheet.rows.flatMap(row=>row.cells.filter(cell=>cell.styleSource));
+    const copiedCells = new Map(copies.map(cell=>[cell.address,cell.styleSource!]));
+    if (copies.length) {
+      const dimension=elements(xml,"dimension")[0];
+      dimension?.setAttribute("ref", "A1:"+sheet.lastColumn+sheet.rows.length);
+      let cols=elements(xml,"cols")[0];
+      if (!cols) {cols=xml.createElementNS(main,"cols"); data.parentNode!.insertBefore(cols,data);}
+      const firstNew = Math.min(...copies.map(cell=>coords(cell.address).col));
+      // Default column definitions can already extend past the used range.
+      for(const def of elements(cols,"col")) {
+        const start=numeric(def,"min",1), end=numeric(def,"max",1);
+        if(end<firstNew || start>sheet.widths.length) continue;
+        if(end>sheet.widths.length) {
+          const tail=def.cloneNode(true) as Element;
+          tail.setAttribute("min",String(sheet.widths.length+1)); cols.appendChild(tail);
+        }
+        if(start>=firstNew) def.remove(); else def.setAttribute("max",String(firstNew-1));
+      }
+      for(let col=firstNew;col<=sheet.widths.length;col++){
+        const def=xml.createElementNS(main,"col");
+        def.setAttribute("min",String(col)); def.setAttribute("max",String(col));
+        def.setAttribute("width",String((sheet.widths[col-1]-5)/7));def.setAttribute("customWidth","1");
+        cols.insertBefore(def,elements(cols,"col").find(item=>numeric(item,"min",1)>col) ?? null);
+      }
+    }
+    const changed = new Set(changes.map(([address])=>address));
+    for(const cell of copies) if(!changed.has(cell.address)) changes.push([cell.address,""]);
     for (const [address, value] of changes) {
       const point = coords(address);
       let row = rows.get(point.row);
@@ -343,9 +377,19 @@ export async function exportWorkbook(original: Blob, sheets: SheetView[], values
         cell = xml.createElementNS(main, "c"); cell.setAttribute("r", address);
         row.insertBefore(cell, elements(row, "c").find(next => coords(attr(next, "r")).col > point.col) ?? first(row,"extLst") ?? null);
       }
+      const originalStyle = cells.get(copiedCells.get(address) ?? "")?.getAttribute("s");
+      if(originalStyle) cell.setAttribute("s",originalStyle);
+      const userEdited = Object.prototype.hasOwnProperty.call(manual?.[sheet.name] ?? {},address);
+      if(userEdited) first(cell,"f")?.remove();
       if (first(cell, "f")) throw Error(`不能覆盖公式：${sheet.name} ${address}`);
       cell.setAttribute("t", "inlineStr");
       for (const child of Array.from(cell.children)) if (["v", "is"].includes(child.localName)) child.remove();
+      if(userEdited && value.startsWith("=") && value.length>1) {
+        cell.removeAttribute("t");
+        const formula=xml.createElementNS(main,"f");formula.textContent=value.slice(1);
+        cell.insertBefore(formula,cell.firstChild);
+        continue;
+      }
       const inline = xml.createElementNS(main, "is"), text = xml.createElementNS(main, "t");
       text.setAttributeNS("http://www.w3.org/XML/1998/namespace", "xml:space", "preserve");
       text.textContent = value; inline.appendChild(text); cell.insertBefore(inline, cell.firstChild);

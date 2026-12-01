@@ -1,7 +1,6 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import styles from "./InspectionSource.module.less";
 import { AutoComplete, Button, Input } from "antd";
-import ImportWorker from "../../workers/inspection.worker.ts?worker&inline";
 import {
   currentSource,
   displayValue, executionField, isTimeField, periodBounds,
@@ -24,9 +23,10 @@ function periodOptions() {
 }
 
 export default function InspectionSource({
-  onSelection,
+  onSelection, onSource,
   boundKeys, previewBindings, filterFields, onFiltersChange, templateId,
 }: {
+  onSource: (source:SourceMeta)=>void;
   onSelection: (selection?: SourceSelection) => void;
   boundKeys: Set<string>;
   previewBindings: { key: string; field: string; location: string }[];
@@ -40,7 +40,6 @@ export default function InspectionSource({
   const [search, setSearch] = useState("");
   const [keyword, setKeyword] = useState("");
   const [source, setSource] = useState<SourceMeta>(),
-    [progress, setProgress] = useState<number>(),
     [error, setError] = useState("");
   const [result, setResult] = useState<{
       rows: InspectionRecord[];
@@ -48,32 +47,31 @@ export default function InspectionSource({
     }>(),
     [sample, setSample] = useState(0);
   const [confirmed, setConfirmed] = useState("");
-  const activeWorker = useRef<Worker>();
   useEffect(() => { setValues({}); setPeriod("不限"); setKeyword(""); }, [templateId, source?.id]);
   useEffect(() => {
     setChoices({});
     const categorical = filterFields.filter(key => !isTimeField(key));
     if (!source || !categorical.length) return;
     const controller = new AbortController();
-    readFilterChoices(source, categorical, controller.signal).then(next => {
+    const timer = window.setTimeout(() => readFilterChoices(categorical, search, controller.signal).then(next => {
       if (!controller.signal.aborted) setChoices(next);
-    }).catch(() => { if (!controller.signal.aborted) setError("筛选候选值读取失败，仍可手填筛选值。"); });
-    return () => controller.abort();
-  }, [source, filterFields]);
+    }).catch(() => { if (!controller.signal.aborted) setError("筛选候选值读取失败，仍可手填筛选值。"); }), search ? 150 : 0);
+    return () => { clearTimeout(timer); controller.abort(); };
+  }, [source, filterFields, search]);
   useEffect(() => {
     let live = true;
     currentSource()
       .then((meta) => {
-        if (live) setSource(meta);
+        if (live) {setSource(meta); onSource(meta);}
       })
-      .catch(() => {
-        if (live) setError("无法读取本浏览器中的巡检数据");
+      .catch(reason => {
+        if (live) setError(reason.message || "无法连接巡检数据源");
       });
     return () => {
       live = false;
-      activeWorker.current?.terminate();
     };
-  }, []);
+  }, [onSource]);
+  const queryRow = (key:string,value:string) => inspectRecords(period,filterFields,values,undefined,keyword,{key,value});
   useEffect(() => {
     let live = true;
     setResult(undefined);
@@ -82,13 +80,13 @@ export default function InspectionSource({
     onSelection(undefined);
     const controller = new AbortController();
     const timer = window.setTimeout(() => {
-      if (!source || progress !== undefined) return;
-      inspectRecords(source, period, filterFields, values, controller.signal, keyword)
+      if (!source) return;
+      inspectRecords(period, filterFields, values, controller.signal, keyword)
         .then((next) => {
           if (live) {
             setResult(next);
             onSelection({
-              meta: source,
+              meta: source, rows:next.rows, queryRow,
               row: next.count === 1 ? next.rows[0] : undefined,
               count: next.count,
             });
@@ -103,32 +101,7 @@ export default function InspectionSource({
       clearTimeout(timer);
       controller.abort();
     };
-  }, [source, period, progress, onSelection, filterFields, values, keyword]);
-  function importFile(file: File) {
-    setProgress(0);
-    setError("");
-    const worker = new ImportWorker();
-    activeWorker.current = worker;
-    function end() {
-      worker.terminate();
-      activeWorker.current = undefined;
-      setProgress(undefined);
-    }
-    worker.onerror = () => {
-      setError("巡检文件无法解析，原有数据未替换");
-      end();
-    };
-    worker.onmessage = ({ data }) => {
-      if (data.error) {
-        setError(data.error);
-        end();
-      } else if (data.meta) {
-        setSource(data.meta);
-        end();
-      } else setProgress(data.progress);
-    };
-    worker.postMessage(file);
-  }
+  }, [source, period, onSelection, filterFields, values, keyword]);
   const record = result?.rows[sample];
   const taskNameIndex = source?.fields.findIndex(field => field.key === "task_name") ?? -1;
   const available = source?.fields.filter(field => boundKeys.has(field.key)) ?? [];
@@ -145,28 +118,12 @@ export default function InspectionSource({
   return (
     <section aria-label="巡检数据源">
       <h2><small aria-hidden="true">02</small>巡检数据源</h2>
-      <p className="desk-caption">记录仅在本机处理，重新导入会替换旧数据。</p>
-      <label className="desk-upload">
-        导入巡检数据文件{" "}
-        <input
-          type="file"
-          accept=".xlsx"
-          disabled={progress !== undefined}
-          onChange={(event) => {
-            const file = event.target.files?.[0];
-            event.target.value = "";
-            if (file) importFile(file);
-          }}
-        />
-      </label>
-      {progress !== undefined && (
-        <p role="status">正在导入，已读取 {progress} 条…</p>
-      )}
+      <p className="desk-caption">数据来自本地巡检表，筛选和搜索由后端执行。</p>
       {error && <p role="alert">{error}</p>}
       {source && (
         <>
           <p>
-            {source.name} · <span>已导入 {source.count} 条巡检记录</span>
+            {source.name} · <span>共 {source.count} 条巡检记录</span>
           </p>
           <section aria-label="变量筛选">
             <h4>变量筛选</h4>
@@ -216,7 +173,7 @@ export default function InspectionSource({
                   onChange={(event) => {
                     setSample(Number(event.target.value));
                     setConfirmed("");
-                    onSelection({ meta: source, count: result.count });
+                    onSelection({ meta: source, rows:result.rows, queryRow, count: result.count });
                   }}
                 >
                   {result.rows.map((row, index) => (
@@ -229,7 +186,7 @@ export default function InspectionSource({
               {result.count > 1 && record && <div>
                 <Button htmlType="button" disabled={confirmed === record.code} onClick={() => {
                   setConfirmed(record.code);
-                  onSelection({ meta: source, count: result.count, row: record });
+                  onSelection({ meta: source, rows:result.rows, queryRow, count: result.count, row: record });
                 }}>选用这条记录</Button>
                 {confirmed && <span role="status"> 本次报表使用：{confirmed}</span>}
               </div>}

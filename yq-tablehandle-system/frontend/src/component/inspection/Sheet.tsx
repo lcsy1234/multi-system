@@ -10,6 +10,7 @@ export default function Sheet({
   onUnbind,
   onEdit,
   renderEditor,
+  allowFormulaEdit,
   canEdit,
   label = onEdit ? "模板草稿" : "原件",
 }: {
@@ -18,6 +19,7 @@ export default function Sheet({
   annotations?: Record<string, { key: string; label?: string; value?: string }>;
   onUnbind?: (address: string) => void;
   onEdit?: (address: string, text: string) => void;
+  allowFormulaEdit?: boolean;
   renderEditor?: (address: string, originalText: string) => ReactNode;
   canEdit?: (address: string, originalText: string) => boolean;
   label?: string;
@@ -60,14 +62,14 @@ export default function Sheet({
                 {row.cells.map((cell, position) => {
                   const text = edits?.[cell.address] ?? cell.text;
                   const note = annotations?.[cell.address];
-                  const editable = onEdit && !cell.formula && (!canEdit || canEdit(cell.address, cell.text));
-                  const editor = !cell.formula && renderEditor?.(cell.address, cell.text);
+                  const editable = onEdit && (!cell.formula || allowFormulaEdit) && (!canEdit || canEdit(cell.address, cell.text));
+                  const editor = (!cell.formula || allowFormulaEdit) && renderEditor?.(cell.address, cell.text);
                   const spill = !!text && cell.style.whiteSpace === "pre" && !editor && !note && !cell.colSpan && cell.style.textAlign === "left" && position === row.cells.length - 1;
                   return (
                     <td
                       key={cell.address}
                       data-address={cell.address}
-                      onClick={editable && !editor ? () => onEdit(cell.address, text) : undefined}
+                      onClick={editable && !editor ? () => onEdit(cell.address, edits?.[cell.address] ?? (cell.formulaText ? "="+cell.formulaText : text)) : undefined}
                       style={{
                         ...cell.style,
                         overflow: spill || editor || note ? "visible" : "hidden",

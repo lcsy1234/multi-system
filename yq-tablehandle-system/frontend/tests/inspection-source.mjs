@@ -1,16 +1,16 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { chromium } from "playwright-core";
-import { zipSync, unzipSync, strFromU8, strToU8 } from "fflate";
+import { unzipSync, strFromU8 } from "fflate";
 import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 
-test("巡检导入一次，默认跨日期查数；仅应用手动添加的筛选项", async () => {
+test("巡检从后端读取，默认跨日期查数；仅应用手动添加的筛选项", async () => {
   const browser = await chromium.launch({ channel: "chrome" });
   try {
     const page = await browser.newPage();
     page.setDefaultTimeout(5000);
-    await page.goto(process.env.WORKBENCH_URL || "http://127.0.0.1:5175");
+
     const rows = [
       [
         "task_code (任务编码)",
@@ -23,33 +23,21 @@ test("巡检导入一次，默认跨日期查数；仅应用手动添加的筛�
       ["T-001", "2025-10-30 08:00:00", "压力检查", "0", "1", "2", "小时", "2025-11-02 08:00:00"],
       ["T-002", "2025-10-31 09:00:00", "压力检查", "17", "0", "3", "天", "2025-11-03 09:00:00"],
     ];
-    const encodeRows = records => records
-      .map(
-        (row, index) =>
-          `<row>${row.map((value, column) => `<c r="${String.fromCharCode(65 + column)}${index + 1}" t="inlineStr"><is><t>${value}</t></is></c>`).join("")}</row>`,
-      )
-      .join("");
-    const data = encodeRows(rows);
-    const importRows = async (records) => {
-    await page.getByLabel("导入巡检数据文件").setInputFiles({
-      name: "inspection.xlsx",
-      mimeType: "application/octet-stream",
-      buffer: Buffer.from(
-        zipSync({
-          "xl/workbook.xml": strToU8(
-            '<workbook><sheets><sheet name="ads_inspection_task_detail"/></sheets></workbook>',
-          ),
-          "xl/worksheets/sheet1.xml": strToU8(
-            `<worksheet><sheetData>${encodeRows(records)}</sheetData></worksheet>`,
-          ),
-        }),
-      ),
+    let records = rows.slice(1);
+    const fields = rows[0].map(header => { const [,key,label] = header.match(/^(\w+) \((.*)\)$/); return {key,label}; });
+    const column = key => fields.findIndex(field => field.key === key);
+    await page.route("**/api/inspections/*", async route => {
+      const action = route.request().url().split("/").pop();
+      const input = route.request().postDataJSON();
+      if (action === "meta") return route.fulfill({json:{id:"test",name:"巡检表",count:records.length,fields}});
+      if (action === "choices") return route.fulfill({json:Object.fromEntries(input.keys.map(key => [key, records.map(row => ({value:row[column(key)], label:row[column(key)]}))]))});
+      const hits = records.filter(row => input.filters.every(({key,start,end,value}) => start ? row[column(key)] >= start && row[column(key)] < end : row[column(key)] === value) && [row[0],row[2]].some(value => value.toLowerCase().includes(input.keyword.toLowerCase())));
+      return route.fulfill({json:{count:hits.length, rows:hits.slice(0,20).map(values => ({source:"test",code:values[0],date:values[7].slice(0,10),values}))}});
     });
-    };
-    await importRows(rows);
-    await page.getByText("已导入 2 条巡检记录", { exact: true }).waitFor();
+    await page.goto(process.env.WORKBENCH_URL || "http://127.0.0.1:5175");
+    await page.getByText("共 2 条巡检记录", { exact: true }).waitFor();
     await page.reload();
-    await page.getByText("已导入 2 条巡检记录", { exact: true }).waitFor();
+    await page.getByText("共 2 条巡检记录", { exact: true }).waitFor();
     assert.equal(await page.getByLabel("巡检计划日期").count(), 0);
     assert.equal(await page.getByLabel("任务编码（可选）").count(), 0);
     const period = page.getByLabel(/巡检执行时间范围/);
@@ -226,21 +214,7 @@ test("巡检导入一次，默认跨日期查数；仅应用手动添加的筛�
     await page.getByText("未找到记录，请核对筛选条件。").waitFor();
     assert.equal(await page.getByRole("button", { name: "生成本次报表" }).isDisabled(), true);
     assert.equal(await page.getByText("下载完整 Excel").count(), 0);
-    await page.getByLabel("导入巡检数据文件").setInputFiles({
-      name: "invalid.xlsx",
-      mimeType: "application/octet-stream",
-      buffer: Buffer.from(
-        zipSync({
-          "xl/workbook.xml": strToU8(
-            '<workbook><sheet name="ads_inspection_task_detail"/></workbook>',
-          ),
-          "xl/worksheets/sheet1.xml": strToU8(
-            `<worksheet>${data.replace("2025-11-02 08:00:00", "not-a-date")}</worksheet>`,
-          ),
-        }),
-      ),
-    });
-    await page.getByRole("alert").filter({ hasText: "日期无效" }).waitFor();
+    assert.equal(await page.getByLabel("导入巡检数据文件").count(), 0);
     await page.getByLabel("筛选值 1").fill("T-001");
     await page.getByText("命中 1 条。", { exact: true }).waitFor();
     await page.getByRole("button", { name: "绑定变量", exact: true }).click();
@@ -277,7 +251,8 @@ test("巡检导入一次，默认跨日期查数；仅应用手动添加的筛�
     await search.fill("压力");
     await page.getByText(/^命中 2 条。/).waitFor();
     await search.fill("");
-    await importRows([rows[0], ...Array.from({length:25}, (_, index) => [`R-${String(index + 1).padStart(3, "0")}`, ...rows[1].slice(1)])]);
+    records = Array.from({length:25}, (_, index) => [`R-${String(index + 1).padStart(3, "0")}`, ...rows[1].slice(1)]);
+    await page.reload();
     await page.getByText(/^命中 25 条。/).waitFor();
     const candidates = page.getByLabel("预览记录", {exact:true});
     assert.equal(await candidates.locator("option").count(), 20);

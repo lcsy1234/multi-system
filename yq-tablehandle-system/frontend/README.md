@@ -4,7 +4,7 @@
 
 报表功能按职责组织：`src/pages/` 组装页面，`src/component/inspection/` 和 `src/component/report/` 存放业务组件及同名 `*.module.less`。交互控件优先使用项目已有的 Ant Design；Excel 原件预览保留专用网格，以还原合并单元格、行高、列宽和单元格样式。
 
-可复用的公式、签名栏、工作簿转换及下载逻辑在 `src/utils/`；与 React 状态相关的逻辑在 `src/hooks/`。数据读写与流式响应在 `src/services/`，导入线程在 `src/workers/`，跨模块报表类型在 `src/types/`。
+可复用的公式、签名栏、工作簿转换及下载逻辑在 `src/utils/`；与 React 状态相关的逻辑在 `src/hooks/`。数据读写与流式响应在 `src/services/`，跨模块报表类型在 `src/types/`。
 
 <!-- pangu-ai-workflow:readme:start -->
 ## AI 开发入口

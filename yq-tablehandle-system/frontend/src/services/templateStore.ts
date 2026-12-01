@@ -6,6 +6,8 @@ export type TemplateDraft = {
   updated: number;
   edits: Record<string, Record<string, string>>;
   bindings?: Record<string, Record<string, CellBinding>>;
+  recommendationCache?: Record<string,Record<string,string>>;
+  repeats?: Record<string, Record<string, {key:string; value:string}>>;
   filterFields?: string[];
 };
 

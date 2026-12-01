@@ -20,9 +20,10 @@ export default function ReportEditor({ report, initialIndex }: { report: Generat
     const template = report.values[sheet.name][address] ?? originalText;
     const fields = parseManualFields(template);
     if (!fields.length) return null;
+    if(changes[sheet.name]?.[address] !== undefined && !manualInputs[JSON.stringify([sheet.name,address])]) return null;
     const key = JSON.stringify([sheet.name, address]);
     const current = manualInputs[key] ?? fields.map(() => "");
-    return <span>{fields.map((field, position) => <label key={position} className={styles.manualField}>
+    return <span><Button onClick={()=>setEdit({address,text:values[address] ?? originalText})}>编辑整格</Button>{fields.map((field, position) => <label key={position} className={styles.manualField}>
       {field[1]}{field[2]}<Input aria-label={field[1]} type={field[1] === "日期" ? "date" : "text"}  value={current[position]} onChange={event => {
         const next = current.map((value, index) => index === position ? event.target.value : value);
         setManualInputs(previous => ({...previous, [key]:next}));
@@ -35,8 +36,7 @@ export default function ReportEditor({ report, initialIndex }: { report: Generat
   async function download() {
     setSaving(true); setError("");
     try {
-      const all = Object.fromEntries(report.sheets.map(({name}) => [name, {...report.values[name], ...changes[name]}]));
-      const url = URL.createObjectURL(await exportWorkbook(report.original, report.sheets, all));
+      const url = URL.createObjectURL(await exportWorkbook(report.original, report.sheets, report.values, changes));
       downloadFile(url, report.name);
       window.setTimeout(() => URL.revokeObjectURL(url), 30000);
     } catch (reason) { setError(reason instanceof Error ? reason.message : "下载失败，请重试"); }
@@ -45,15 +45,16 @@ export default function ReportEditor({ report, initialIndex }: { report: Generat
   return <>
     <p>巡检执行日期：{report.date || "—"}　任务编码：{report.code}</p>
     <label>报表工作表 <Select aria-label="报表工作表" className={styles.sheetSelect} disabled={!!edit} value={index} onChange={setIndex} options={report.sheets.map((item, value) => ({label: item.name, value}))} /></label>
-    <p>点击数据格可修改或补填。确认后请下载留存；修改不会写回模板或巡检记录。</p>
+    <p>点击单元格可修改标题、补填数据，或输入以 = 开头的 Excel 公式。确认后下载，公式在 Excel 打开时计算。</p>
     <Button htmlType="button" disabled={!!edit || saving} onClick={download}>{saving ? "正在导出…" : "下载完整 Excel"}</Button>
     {error && <p role="alert">{error}</p>}
-    <Sheet label="本次报表" view={sheet} edits={values} canEdit={(address, text) => (!edit || edit.address === address) && (!text.trim() || report.writable[sheet.name].has(address))}
-      onEdit={(address, text) => setEdit({address, text})} renderEditor={(address, originalText) => manualFields(address, originalText) || (edit?.address === address && edit && <div>
+    {report.notes.map(note=><p key={note}>{note}</p>)}
+    <Sheet allowFormulaEdit label="本次报表" view={sheet} edits={values} canEdit={address => !edit || edit.address === address}
+      onEdit={(address, text) => setEdit({address, text})} renderEditor={(address, originalText) => (edit?.address === address && edit ? <div>
         <Input.TextArea autoFocus aria-label={`报表 ${address} 的值`} value={edit.text} onChange={event => setEdit({...edit, text: event.target.value})} />
-        <Button htmlType="button" onClick={() => { setChanges({...changes, [sheet.name]: {...changes[sheet.name], [address]: edit.text}}); setEdit(undefined); }}>确认修改</Button>
+        <Button htmlType="button" onClick={() => { setChanges({...changes, [sheet.name]: {...changes[sheet.name], [address]: edit.text}}); setManualInputs(previous=>{const next={...previous};delete next[JSON.stringify([sheet.name,address])];return next;}); setEdit(undefined); }}>确认修改</Button>
         <Button htmlType="button" onClick={() => setEdit(undefined)}>取消修改</Button>
-      </div>)} />
+      </div> : manualFields(address, originalText))} />
     {!!missing.length && <p role="status">以下字段未匹配或没有值，已留空：{missing.join("、")}</p>}
   </>;
 }

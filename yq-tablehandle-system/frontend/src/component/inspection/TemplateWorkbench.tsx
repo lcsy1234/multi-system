@@ -1,11 +1,11 @@
-import { useContext, useEffect, useMemo, useRef, useState } from "react";
-import { RequestContext } from "../../service";
-import { executionField, sourceDay } from "../../services/inspectionStore";
-import { FETCH_URLS } from "../../config.url.tablehandle";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { recommendationLabels,useBindingRecommendations } from "../../hooks/useBindingRecommendations";
+import { executionField, sourceDay, type SourceMeta } from "../../services/inspectionStore";
+import { fillDynamicRows } from "../../utils/dynamicReport";
 import { compileFormula } from "../../utils/bindingFormula";
 import styles from "./TemplateWorkbench.module.less";
 import { Button, Select } from "antd";
-import { exportWorkbook, openSheets, templateFieldName, type SheetView } from "../../utils/templateSheet";
+import { bindingTargets, coords, colName, exportWorkbook, openSheets, templateFieldName, type SheetView } from "../../utils/templateSheet";
 import {
   listDrafts,
   readDraft,
@@ -22,7 +22,10 @@ import type { SourceSelection } from "../../types/sourceSelection";
 import InspectionSource from "./InspectionSource";
 
 export default function TemplateWorkbench() {
-  const request = useContext(RequestContext);
+  const [repeat,setRepeat] = useState(false);
+  const [rowKey,setRowKey] = useState("");
+  const [rowValue,setRowValue] = useState("");
+  const [sourceMeta,setSourceMeta]=useState<SourceMeta>();
   const [selection, setSelection] = useState<SourceSelection>();
   const [binding, setBinding] = useState("");
   const [formula, setFormula] = useState("");
@@ -82,11 +85,27 @@ export default function TemplateWorkbench() {
     return true;
   }
   const view = sheets[index];
+  const recommendations=useBindingRecommendations(showBindings,view,draft?.edits[view?.name],sourceMeta,draft?.id,draft?.recommendationCache);
+  const suggested=edit && recommendations.entry?.mapping[recommendations.labels[edit.address]?.[0]];
+  const destination=edit && view && bindingTargets(view,[edit.address],draft?.edits[view.name]).get(edit.address);
+  const dynamic=Object.values(draft?.repeats ?? {}).some(rules=>Object.keys(rules).length);
   const boundKeys = useMemo(() => new Set([...Object.values(draft?.bindings ?? {}).flatMap(Object.values).flatMap(item => typeof item === "string" ? [item] : compileFormula(item.formula).fields), executionField, "plan_start_time", "task_code"]), [draft?.bindings]);
   const filterFields = useMemo(() => (draft?.filterFields ?? []).filter(key => boundKeys.has(key)), [draft?.filterFields, boundKeys]);
   function selectCell(address: string, text: string) {
     if (!draft || !leaveCell()) return;
     setEdit({ address, text: draft.edits[view.name]?.[address] ?? text });
+    const rule=draft.repeats?.[view.name]?.[address];
+    const dest=bindingTargets(view,[address],draft.edits[view.name]).get(address);
+    const labels=recommendations.labels;
+    let repeatedHeading=false;
+    if(dest && labels[dest]?.length) {
+      const {col,row}=coords(dest);
+      const right=colName(col+1)+row;
+      const nextCell=view.rows[row-1].cells.find(cell=>cell.address===right);
+      repeatedHeading=!!nextCell && !(draft.edits[view.name]?.[right] ?? nextCell.text).trim() &&
+        labels[right]?.[0]===labels[dest][0];
+    }
+    setRepeat(!!rule || (!draft.bindings?.[view.name]?.[address] && repeatedHeading));setRowKey(rule?.key ?? "");setRowValue(rule?.value ?? "");
     const saved = draft.bindings?.[view.name]?.[address] ?? "";
     setBinding(typeof saved === "string" ? saved : "=formula");
     setFormula(typeof saved === "string" ? "" : saved.formula);
@@ -96,50 +115,54 @@ export default function TemplateWorkbench() {
     if (!draft || !view || !leaveCell()) return;
     const fields = { ...draft.bindings?.[view.name] };
     delete fields[address];
-    setDraft({ ...draft, bindings: { ...draft.bindings, [view.name]: fields } });
+    const rules={...draft.repeats?.[view.name]};delete rules[address];
+    setDraft({ ...draft, repeats:{...draft.repeats,[view.name]:rules}, bindings: { ...draft.bindings, [view.name]: fields } });
     setDirty(true);
     setNotice(`${address} 已取消绑定，请保存模板`);
   }
-  const {resolveBinding, targets, previewBindings, filled, slots} = useReportBindings(sheets, draft, selection);
+  const {resolveBinding, targets, previewBindings, filled, slots} = useReportBindings(sheets, draft, selection, sourceMeta);
+  const conflict=destination && bindings.find(([address])=>address!==edit?.address && targets.get(view?.name)?.get(address)===destination);
   const formulaPreview = binding === "=formula" && edit ? resolveBinding({ formula }) : undefined;
   const annotations = showBindings ? Object.fromEntries(bindings.map(([address, item]) => {
     const resolved = resolveBinding(item);
     return [address, { key: typeof item === "string" ? item : item.formula, label: typeof item === "string" ? selection?.meta.fields.find(field => field.key === item)?.label : "公式", value: resolved.error ?? resolved.value }];
   })) : undefined;
   async function generate() {
-    if (!selection?.row || !draft || generationBlocker) return;
+    if (!selection || !draft || generationBlocker) return;
     setReport(undefined);
     const results = sheets.map(filled);
     const values = Object.fromEntries(sheets.map((sheet, pos) => [sheet.name, results[pos].values]));
     const missing = results.flatMap(result => result.missing);
-    if (slots.length) {
-      const mapping = await request<Record<string,string>>(FETCH_URLS.inspectionMapping, {
-        fields: selection.meta.fields, slots: Object.fromEntries(slots.map((slot, pos) => [pos, slot.label])),
-      });
-      for (let pos = 0; pos < slots.length;) {
-        const slot = slots[pos];
-        values[slot.sheet][slot.address] = slot.text.replace(/\{[^{}]+\}/g, () => {
-          const key = mapping[pos++];
-          const value = key && resolveBinding(key).value;
-          if (!value) missing.push(`${slot.sheet} ${slot.address}`);
-          return value ?? "";
+    for(const sheet of sheets) {
+      const labels=recommendationLabels(sheet,draft.edits[sheet.name]);
+      const mapping=recommendations.mappingFor(sheet.name,labels);
+      const seen=new Set<string>();
+      for(const slot of slots.filter(slot=>slot.sheet===sheet.name)) {
+        if(seen.has(slot.address)) continue;
+        seen.add(slot.address);
+        let i=0;
+        values[sheet.name][slot.address]=slot.text.replace(/\{[^{}]+\}/g,()=>{
+          const key=mapping[labels[slot.address]?.[i++]];
+          const value=key && resolveBinding(key).value;
+          if(!value) missing.push(sheet.name+" "+slot.address);
+          return value || "";
         });
       }
     }
-    const blob = await exportWorkbook(draft.original, sheets, values);
+    const result=await fillDynamicRows(sheets,draft,selection,targets,values,missing,resolveBinding);
+    const blob = await exportWorkbook(draft.original, result.sheets, values);
     const url = URL.createObjectURL(blob);
-    const name = `${draft.name.replace(/\.xlsx$/i, "")}-${selection.row.code}.xlsx`;
-    const writable = Object.fromEntries(sheets.map(sheet => [sheet.name, new Set([...(targets.get(sheet.name)?.values() ?? []), ...slots.filter(slot => slot.sheet === sheet.name).map(slot => slot.address)])]));
-    setReport({ name, date: sourceDay(selection.row.values[selection.meta.fields.findIndex(field => field.key === executionField)]), code: selection.row.code, sheets, values, missing, url, writable, original: draft.original });
+    const code=selection.row?.code ?? "筛选结果";
+    const name = `${draft.name.replace(/\.xlsx$/i, "")}-${code}.xlsx`;
+    setReport({name,date:sourceDay(selection.row?.values[selection.meta.fields.findIndex(field=>field.key===executionField)]),code,sheets:result.sheets,values,missing:[...new Set(missing)],url,notes:result.notes,original:draft.original});
     setReportIndex(index);
     downloadFile(url, name);
   }
   const generationBlocker = generating ? "正在生成完整 Excel…" : busy ? "正在读取或保存模板，请稍等。"
     : edit ? "请先确认或取消当前单元格的编辑。"
     : dirty ? "模板或筛选项有未保存的修改，请先点「保存模板」。"
-    : !slots.length && !Object.values(draft?.bindings ?? {}).some(fields => Object.keys(fields).length) ? "请添加模板变量或至少绑定一个模板字段并保存。"
-    : !selection ? "请检查巡检数据文件，并等待筛选完成。"
-    : !selection.row && selection.count > 1 ? `命中 ${selection.count} 条记录，请在预览记录下点「选用这条记录」。` : !selection.row ? "未命中巡检记录，无法生成 Excel。" : "";
+    : !selection ? "请检查巡检数据源连接，并等待筛选完成。"
+    : dynamic ? "" : !selection.row && selection.count > 1 ? `命中 ${selection.count} 条记录，请在预览记录下点「选用这条记录」。` : !selection.row ? "未命中巡检记录，无法生成 Excel。" : "";
   return (
     <section className={styles.desk} aria-label="模板校对">
       <section className="desk-panel">
@@ -223,8 +246,9 @@ export default function TemplateWorkbench() {
             </Button>
             {showBindings && <section aria-label="绑定变量预览" className={styles.horizontalScroll}>
               <h3>{view.name} · 已绑定 {bindings.length} 个单元格</h3>
+              <p role="status">{recommendations.entry?.status==="pending" ? "正在推荐，可继续手动绑定" : recommendations.entry?.status==="ready" ? "推荐已就绪，点击单元格查看" : recommendations.entry?.status==="error" ? <>推荐暂不可用，可手动绑定。<Button onClick={recommendations.retry}>重试推荐</Button></> : ""}</p>
               {!bindings.length ? <p>当前工作表还没有已确认的绑定。点击草稿单元格，选择来源字段后点「确认字段绑定」。</p> : <>
-                <p>{!selection ? "请在下方「巡检数据源」导入数据。" :
+                <p>{!selection ? "等待后端返回巡检记录。" :
                   `${selection.meta.name} · ${selection.row ? `任务 ${selection.row.code}` : selection.count ? `命中 ${selection.count} 条，请用筛选条件缩小范围到一条再预览取值。` : "未找到记录，请核对。"}`}</p>
               </>}
             </section>}
@@ -278,8 +302,12 @@ export default function TemplateWorkbench() {
             {edit && showBindings && (
               <div>
                 <strong>当前模板字段：{templateFieldName(view, edit.address, edit.text, draft.edits[view.name])}（{edit.address}）</strong>
-                {selection ? (
+                {sourceMeta ? (
                   <>
+                    <p>{destination ? `将写入 ${destination}` : "此处没有可填写的目标格，请选择空格或变量占位格。"}</p>
+                    {conflict && <p>此格已由 {conflict[0]} 绑定，请先取消原绑定。</p>}
+                    {suggested && <Button onClick={()=>setBinding(suggested)}>采用推荐 · {sourceMeta.fields.find(field=>field.key===suggested)?.label}（{suggested}）</Button>}
+                    {recommendations.entry?.status==="ready" && !suggested && <p>此格暂无推荐，可手动选择字段或使用公式。</p>}
                     <label htmlFor="binding-source-field">绑定来源字段</label>
                     <Select
                       key={`${view.name}:${edit.address}`}
@@ -294,18 +322,31 @@ export default function TemplateWorkbench() {
                       options={[
                         { value: "", label: "不绑定" },
                         { value: "=formula", label: "使用公式" },
-                        ...selection.meta.fields.map(field => ({ value: field.key, label: `${field.label} · ${field.key}` })),
+                        ...sourceMeta.fields.map(field => ({ value: field.key, label: `${field.label} · ${field.key}` })),
                       ]}
                     />
-                    {binding === "=formula" && <FormulaEditor formula={formula} setFormula={setFormula} fields={selection.meta.fields} preview={formulaPreview} />}
+                    {binding === "=formula" && <FormulaEditor formula={formula} setFormula={setFormula} fields={sourceMeta.fields} preview={formulaPreview} />}
+                    <label><input type="checkbox" checked={repeat} onChange={event=>setRepeat(event.target.checked)} />按筛选记录向右填充</label>
+                    {repeat && <div>
+                      <p>每条记录占一列，含起始格最多 13 列。保留其他业务列，后续记录在右侧延伸。</p>
+                      <label>本行筛选字段 <select value={rowKey} onChange={event=>setRowKey(event.target.value)}>
+                        <option value="">使用报表筛选条件</option>
+                        {sourceMeta.fields.map(field=><option key={field.key} value={field.key}>{field.label}</option>)}
+                      </select></label>
+                      {rowKey && <label>本行筛选值 <input value={rowValue} onChange={event=>setRowValue(event.target.value)} /></label>}
+                    </div>}
                     <Button
-                      disabled={formulaPreview?.invalid}
+                      disabled={formulaPreview?.invalid || (!!binding && (!destination || !!conflict || (repeat && !!rowKey && !rowValue.trim())))}
                       onClick={() => {
                         const fields = { ...draft.bindings?.[view.name] };
                         if (binding) fields[edit.address] = binding === "=formula" ? { formula: formula.trim() } : binding;
                         else delete fields[edit.address];
+                        const rules={...draft.repeats?.[view.name]};
+                        if(repeat && binding) rules[edit.address]={key:rowKey,value:rowValue.trim()};
+                        else delete rules[edit.address];
                         setDraft({
                           ...draft,
+                          repeats:{...draft.repeats,[view.name]:rules},
                           bindings: { ...draft.bindings, [view.name]: fields },
                         });
                         setDirty(true);
@@ -316,7 +357,7 @@ export default function TemplateWorkbench() {
                       确认字段绑定
                     </Button>
                   </>
-                ) : <p>请先在下方导入巡检数据，再绑定来源字段。</p>}
+                ) : <p>请等待后端巡检数据源连接，再绑定来源字段。</p>}
                 <Button aria-label="取消" onClick={() => setEdit(undefined)}>取消</Button>
               </div>
             )}
@@ -326,7 +367,7 @@ export default function TemplateWorkbench() {
               disabled={!!edit || !dirty}
               onClick={() =>
                 void run(async () => {
-                  await saveDraft({ ...draft, updated: Date.now() });
+                  await saveDraft({ ...draft, recommendationCache:recommendations.snapshot(), updated: Date.now() });
                   setDirty(false);
                   setLibrary(await listDrafts());
                   setNotice("已保存到本浏览器");
@@ -338,7 +379,7 @@ export default function TemplateWorkbench() {
       </fieldset>
       <p role="status">{busy ? "正在读取或保存模板…" : notice}</p>
       </section>
-      <fieldset className="desk-panel" disabled={busy || generating}><InspectionSource onSelection={setSelection} previewBindings={previewBindings} boundKeys={boundKeys} filterFields={filterFields} templateId={draft?.id}
+      <fieldset className="desk-panel" disabled={busy || generating}><InspectionSource onSource={setSourceMeta} onSelection={setSelection} previewBindings={previewBindings} boundKeys={boundKeys} filterFields={filterFields} templateId={draft?.id}
         onFiltersChange={filterFields => {
           if (!draft) return;
           setDraft({ ...draft, filterFields });
@@ -360,7 +401,7 @@ export default function TemplateWorkbench() {
         >
           生成本次报表
         </Button>
-        <p id="generation-hint" role="status">{generationBlocker || (slots.length ? "AI 将根据模板变量、标题和来源字段名匹配，不发送巡检记录。生成后下载完整 Excel。" : "使用已保存的绑定回填原模板，生成后下载完整 Excel。")}</p>
+        <p id="generation-hint" role="status">{generationBlocker || "使用已确认的绑定和就绪的变量匹配结果生成报表，空格可在线补填。"}</p>
         {reportError && <p role="alert">本次报表生成失败：{reportError}</p>}
         </div>
       )}

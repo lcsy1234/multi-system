@@ -1,10 +1,11 @@
 import { createContext } from 'react';
 
-export type JsonRequest = <Result>(url: string, data?: unknown) => Promise<Result>;
+export type JsonRequest = <Result>(url: string, data?: unknown, signal?: AbortSignal) => Promise<Result>;
 
-const previewRequest: JsonRequest = async (url, data) => {
+const previewRequest: JsonRequest = async (url, data, signal) => {
   const form = data instanceof FormData;
   const response = await fetch(url, {
+    signal,
     method: data === undefined ? 'GET' : 'POST',
     headers: data === undefined || form ? undefined : { 'Content-Type': 'application/json' },
     body: form ? data : JSON.stringify(data),

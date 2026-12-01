@@ -4,4 +4,6 @@ export type SourceSelection = {
   meta: SourceMeta;
   row?: InspectionRecord;
   count: number;
+  rows: InspectionRecord[];
+  queryRow: (key:string,value:string) => Promise<{rows:InspectionRecord[];count:number}>;
 };

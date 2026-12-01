@@ -2,21 +2,20 @@ import { useMemo } from "react";
 import { compileFormula } from "../utils/bindingFormula";
 import { bindingTargets, templateFieldName, type SheetView } from "../utils/templateSheet";
 import type { TemplateDraft, CellBinding } from "../services/templateStore";
-import { displayValue } from "../services/inspectionStore";
+import { displayValue, type SourceMeta } from "../services/inspectionStore";
 import type { SourceSelection } from "../types/sourceSelection";
 
-export function useReportBindings(sheets: SheetView[], draft: TemplateDraft | undefined, selection: SourceSelection | undefined) {
-  function resolveBinding(item: CellBinding): { value?: string; error?: string; invalid?: boolean } {
-    const position = (key: string) => selection?.meta.fields.findIndex(field => field.key === key) ?? -1;
+export function useReportBindings(sheets: SheetView[], draft: TemplateDraft | undefined, selection: SourceSelection | undefined, source: SourceMeta | undefined) {
+  function resolveBinding(item: CellBinding, row = selection?.row): { value?: string; error?: string; invalid?: boolean } {
+    const position = (key: string) => source?.fields.findIndex(field => field.key === key) ?? -1;
     let parsed;
     try {
       if (typeof item !== "string") parsed = compileFormula(item.formula);
       for (const key of parsed?.fields ?? [item as string]) {
-        if (selection && position(key) < 0) throw Error(`数据源中没有字段 ${key}`);
+        if (source && position(key) < 0) throw Error(`数据源中没有字段 ${key}`);
       }
     } catch (error) { return { error: (error as Error).message, invalid: true }; }
-    if (!selection?.row) return {};
-    const row = selection.row;
+    if (!row) return {};
     const read = (key: string) => {
       const value = row.values[position(key)];
       if (!value?.trim()) throw Error(`${key} 字段为空，请核对`);
@@ -44,6 +43,7 @@ export function useReportBindings(sheets: SheetView[], draft: TemplateDraft | un
     for (const [bound, field] of Object.entries(
       draft?.bindings?.[sheet.name] || {},
     )) {
+      if (draft?.repeats?.[sheet.name]?.[bound]) continue;
       const address = targets.get(sheet.name)?.get(bound);
       if (!address) { missing.push(`${sheet.name} ${bound}（没有可填写的目标格）`); continue; }
       if (address !== bound && targets.get(sheet.name)?.get(address) === address) continue;
