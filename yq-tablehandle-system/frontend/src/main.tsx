@@ -8,11 +8,14 @@ import { ShrimpConverter } from "./ShrimpConverter";
 import ScriptManager from "./pages/script-manager";
 
 const TemplateWorkbench = lazy(() => import("./component/inspection/TemplateWorkbench"));
-const localWorkbench = !("__pangu" in window) && ["localhost", "127.0.0.1", "[::1]"].includes(location.hostname);
+const showWorkbench = !("__pangu" in window) && (
+  document.documentElement.hasAttribute("data-workbench-preview") ||
+  ["localhost", "127.0.0.1", "[::1]"].includes(location.hostname)
+);
 const menuItems = [
   { key: "reports", label: "智能填报", children: [
     { key: "#report", label: "工厂数据智能填报" },
-    ...(localWorkbench ? [{ key: "#production-report", label: "工厂生产日报" }] : []),
+    ...(showWorkbench ? [{ key: "#production-report", label: "工厂生产日报" }] : []),
   ] },
   { key: "scripts", label: "AI 脚本", children: [
     { key: "#script-manager", label: "脚本管理" },
@@ -30,8 +33,8 @@ function App() {
   const script = page === "#script-json";
   const shrimp = page === "#shrimp-json";
   const manager = page === "#script-manager";
-  const production = localWorkbench && page === "#production-report";
-  const inspection = localWorkbench && !production && !manager && !converter && !script && !shrimp;
+  const production = showWorkbench && page === "#production-report";
+  const inspection = showWorkbench && !production && !manager && !converter && !script && !shrimp;
   const navigation = (
     <nav aria-label="工作台模块">
       <Menu mode="inline" items={menuItems} defaultOpenKeys={["reports", "scripts"]}
@@ -68,7 +71,7 @@ function App() {
       <div hidden={!converter}><JsonConverter key={optimization.revision} initial={optimization.sample} /></div>
       <div hidden={!script}><JsonConverter local onOptimize={sample => { setOptimization(prev => ({sample, revision:prev.revision + 1})); location.hash = "json"; }} /></div>
         <div hidden={!manager}><ScriptManager /></div>
-        {localWorkbench && <main hidden={!inspection}>
+        {showWorkbench && <main hidden={!inspection}>
           <div className="eyebrow">工厂工作台　/　智能填报</div>
           <h1>工厂数据智能填报</h1>
           <Suspense fallback={<p>正在加载模板校对…</p>}><TemplateWorkbench /></Suspense>
