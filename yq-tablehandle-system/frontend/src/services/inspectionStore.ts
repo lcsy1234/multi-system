@@ -1,3 +1,9 @@
+import { openInspectionFile } from "./inspectionFile";
+let fileSource: Awaited<ReturnType<typeof openInspectionFile>> | undefined;
+export async function selectInspectionFile(file: File) {
+  fileSource = await openInspectionFile(file);
+  return fileSource.meta;
+}
 export type SourceField = { key: string; label: string };
 export type SourceMeta = {
   id: string;
@@ -68,7 +74,7 @@ async function inspectionRequest<Result>(action: string, data: unknown, signal?:
 
 export const currentSource = () => inspectionRequest<SourceMeta>("meta", {});
 export const readFilterChoices = (keys: string[], keyword: string, signal: AbortSignal) =>
-  inspectionRequest<Record<string, FilterChoice[]>>("choices", {keys, keyword}, signal);
+  fileSource ? fileSource.choices(keys, keyword) : inspectionRequest<Record<string, FilterChoice[]>>("choices", {keys, keyword}, signal);
 
 export function inspectRecords(period: InspectionPeriod, keys: string[], values: Record<string,string>, signal: AbortSignal | undefined, keyword: string, rowFilter?: {key:string;value:string}) {
   const conditions = keys.map(key => ({key, value: values[key]}));
@@ -77,5 +83,6 @@ export function inspectRecords(period: InspectionPeriod, keys: string[], values:
     const bounds = isTimeField(key) && periodBounds(value as InspectionPeriod);
     return bounds ? {key, start: bounds[0], end: bounds[1]} : {key, value};
   });
+  if (fileSource) return fileSource.query(rowFilter ? [...filters,rowFilter] : filters,keyword);
   return inspectionRequest<{rows: InspectionRecord[]; count: number}>("query", {filters:rowFilter ? [...filters,rowFilter] : filters, keyword}, signal);
 }

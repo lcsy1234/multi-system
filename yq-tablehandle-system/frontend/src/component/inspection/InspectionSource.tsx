@@ -1,8 +1,9 @@
 import { useEffect, useState } from "react";
+import { filePreview } from "../../services/inspectionFile";
 import styles from "./InspectionSource.module.less";
 import { AutoComplete, Button, Input } from "antd";
 import {
-  currentSource,
+  currentSource, selectInspectionFile,
   displayValue, executionField, isTimeField, periodBounds,
   inspectRecords,
   readFilterChoices,
@@ -34,6 +35,7 @@ export default function InspectionSource({
   onFiltersChange: (fields: string[]) => void;
   templateId?: string;
 }) {
+  const [opening, setOpening] = useState(false);
   const [values, setValues] = useState<Record<string, string>>({});
   const [period, setPeriod] = useState<InspectionPeriod>("不限");
   const [choices, setChoices] = useState<Record<string, FilterChoice[]>>({});
@@ -60,6 +62,7 @@ export default function InspectionSource({
   }, [source, filterFields, search]);
   useEffect(() => {
     let live = true;
+    if (filePreview) return;
     currentSource()
       .then((meta) => {
         if (live) {setSource(meta); onSource(meta);}
@@ -118,7 +121,19 @@ export default function InspectionSource({
   return (
     <section aria-label="巡检数据源">
       <h2><small aria-hidden="true">02</small>巡检数据源</h2>
-      <p className="desk-caption">数据来自本地巡检表，筛选和搜索由后端执行。</p>
+      {filePreview ? <>
+        <p className="desk-caption">选择本机的 inspection.sqlite，在当前浏览器中筛选和搜索巡检记录。</p>
+        {!source && <label>选择巡检数据库 <input type="file" accept=".sqlite,.sqlite3,.db" disabled={opening} onChange={async event => {
+          const file = event.target.files?.[0];
+          event.target.value = "";
+          if (!file) return;
+          setOpening(true); setError("");
+          try { const meta = await selectInspectionFile(file); setSource(meta); onSource(meta); }
+          catch { setError("无法打开该文件，请选用包含巡检明细表的 SQLite 数据库。"); }
+          finally { setOpening(false); }
+        }} /></label>}
+        {opening && <p role="status">正在读取巡检数据库…</p>}
+      </> : <p className="desk-caption">数据来自本地巡检表，筛选和搜索由后端执行。</p>}
       {error && <p role="alert">{error}</p>}
       {source && (
         <>
