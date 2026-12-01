@@ -20,7 +20,10 @@ export function recommendationLabels(sheet: SheetView, edits?: Record<string, st
         for (let i = 0; i < (cell.colSpan ?? 1); i++) headings.set(col + i, text);
       }
       const heading = headings.get(col) || left;
-      if (tokens) labels[cell.address] = tokens.map((token) => [heading, token].filter(Boolean).join(' '));
+      if (tokens) {
+        const caption = text.replace(/\{[^{}]+\}/g, '').trim().replace(/[：:]$/, '').trim();
+        labels[cell.address] = tokens.map((token) => [caption || heading, token].filter(Boolean).join(' '));
+      }
       else if (heading) labels[cell.address] = [heading];
     }
   }
@@ -48,7 +51,8 @@ export function useBindingRecommendations(
     () => (saved?.[key] ? { status: 'ready' as const, mapping: saved[key] } : undefined),
     [saved, key],
   );
-  const entry = cache.current.get(key) ?? restored;
+  const ignoredSaved = useRef(new Set<string>());
+  const entry = cache.current.get(key) ?? (ignoredSaved.current.has(key) ? undefined : restored);
   useEffect(() => {
     if (!enabled || !source || !sheet || entry || !Object.keys(labels).length) return;
     const names = [...new Set(Object.values(labels).flat())];
@@ -81,6 +85,8 @@ export function useBindingRecommendations(
     labels,
     entry,
     retry: () => {
+      // A manual retry must also supersede a result restored from the saved template.
+      ignoredSaved.current.add(key);
       cache.current.delete(key);
       refresh((n) => n + 1);
     },

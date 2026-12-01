@@ -1,0 +1,13 @@
+.trigger, .panel { position: fixed; right: 12px; z-index: 12; }
+.trigger { bottom: 24px; border: 0; border-radius: 24px; padding: 12px 20px; background: #235b43; color: white; cursor: pointer; box-shadow: 0 3px 12px #163c2926; }
+.panel { top: 12px; bottom: 12px; box-sizing: border-box; width: min(360px, calc(100vw - 24px)); display: flex; flex-direction: column; background: white; border: 1px solid #cadbd1; border-radius: 14px; box-shadow: 0 8px 32px #163c2926; color: #203d30; overflow: hidden; }
+.heading { display: flex; align-items: center; justify-content: space-between; padding: 16px 16px 8px; font-size: 18px; }
+.context { padding: 0 16px 12px; border-bottom: 1px solid #dde8e1; font-size: 13px; overflow-wrap: anywhere; }
+.log { flex: 1; min-height: 0; overflow: auto; padding: 16px; }
+.log p { color: #566c60; }
+.user, .reply { white-space: pre-wrap; overflow-wrap: anywhere; padding: 10px 12px; border-radius: 10px; margin-bottom: 12px; line-height: 1.55; }
+.user { background: #e4f1e9; margin-left: 28px; }
+.reply { background: #f4f7f5; margin-right: 12px; }
+.log small { display: block; color: #456554; font-weight: 600; }
+.composer { padding: 12px; border-top: 1px solid #dde8e1; display: grid; justify-items: end; gap: 8px; }
+.composer textarea { box-sizing: border-box; width: 100%; min-height: 72px; max-height: 24vh; resize: vertical; padding: 10px; border: 1px solid #bdcec4; border-radius: 8px; font: inherit; }

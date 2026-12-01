@@ -219,11 +219,27 @@ test("巡检从后端读取，默认跨日期查数；仅应用手动添加的�
     await page.getByText("命中 1 条。", { exact: true }).waitFor();
     await page.getByRole("button", { name: "绑定变量", exact: true }).click();
     await page.getByRole("button", { name: "编辑 D6", exact: true }).click();
+    let releaseFormula;
+    const formulaGate = new Promise(resolve=>{releaseFormula=resolve;});
+    await page.route("**/api/inspection-formula", async route=>{
+      const input=route.request().postDataJSON();
+      assert.ok(input.label && input.fields.length);
+      assert.deepEqual(Object.keys(input).sort(),["fields","label"]);
+      await formulaGate;
+      await route.fulfill({json:{formula:'[cycle_value] & [cycle_unit_name]'}});
+    });
     await binding.fill("使用公式");
     await binding.press("Enter");
     const expression = page.getByLabel("公式表达式");
     await expression.fill("[cycle_value][cycle_unit_name]");
     await page.getByText(/两个字段之间缺少运算符/).waitFor();
+    await page.getByText("AI 正在推荐公式，可继续编辑").waitFor();
+    releaseFormula();
+    const adoptFormula=page.getByRole("button",{name:"采用此公式"});
+    await adoptFormula.waitFor();
+    assert.equal(await expression.inputValue(),"[cycle_value][cycle_unit_name]");
+    await adoptFormula.click();
+    assert.equal(await expression.inputValue(),"[cycle_value] & [cycle_unit_name]");
     await page.getByRole("button", { name: /使用执行周期公式/ }).click();
     await page.getByText("试算结果：2小时", { exact: true }).waitFor();
     await page.getByRole("button", { name: "确认字段绑定" }).click();

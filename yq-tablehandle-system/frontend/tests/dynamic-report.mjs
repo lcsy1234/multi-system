@@ -56,6 +56,7 @@ test('推荐等待期间手动绑定，查核表按行横向填充并在线修�
     await binding.press('Enter');
     release();
     await page.getByRole('button', { name: /采用推荐/ }).waitFor();
+    assert.match(await page.getByRole('list', {name:'AI 推荐变量'}).innerText(), /改善完成时间.*任务编码.*task_code/);
     assert.equal(calls, 1);
     await page.getByLabel('按筛选记录向右填充').check();
     await page.getByLabel('本行筛选字段').selectOption('item');
@@ -180,6 +181,13 @@ test('相同表头默认横向填充，推荐失败时仍能绑定和生成', as
     assert.equal(await report.locator('[data-address="E6"]').innerText(), '2');
     assert.equal(await report.locator('[data-address="G6"]').count(), 0);
     assert.equal(calls, 1);
+    await page.unroute('**/api/inspection-mapping');
+    await page.route('**/api/inspection-mapping', route=>route.fulfill({json:{}}));
+    await page.getByRole('button',{name:'重试推荐'}).click();
+    await page.getByText('AI 未匹配到可推荐的变量').waitFor();
+    const again=page.waitForRequest(req=>req.url().endsWith('/api/inspection-mapping'));
+    await page.getByRole('button',{name:'重新调用 AI'}).click();
+    await again;
   } finally {
     await browser.close();
   }

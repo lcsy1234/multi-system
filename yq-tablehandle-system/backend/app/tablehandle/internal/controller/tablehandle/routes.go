@@ -29,6 +29,8 @@ func Bind(server *ghttp.Server, dir string) {
 	r := server.Group("/api")
 	bindInspections(r)
 	bindAdmin(r, conversionController{}, scriptController{})
+	r.POST("/inspection-chat", jsonHandler(256<<10, "对话内容过长或格式无效", inspectionChat))
+	r.POST("/inspection-formula", jsonHandler(128<<10, "公式推荐请求无效或过大", inspectionFormula))
 	r.POST("/inspection-mapping", jsonHandler(128<<10, "模板字段请求无效或过大", inspectionMapping))
 	r.GET("/health", func(c *ghttp.Request) { writeJSON(c, 200, map[string]any{"status": "ok"}) })
 	r.GET("/options", func(c *ghttp.Request) {

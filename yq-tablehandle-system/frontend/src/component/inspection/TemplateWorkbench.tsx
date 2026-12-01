@@ -12,6 +12,7 @@ import {
   saveDraft,
   type TemplateDraft,
 } from "../../services/templateStore";
+import InspectionChat from "./InspectionChat";
 import FormulaEditor from "./FormulaEditor";
 import Sheet from "./Sheet";
 import { downloadFile } from "../../utils/download";
@@ -22,12 +23,14 @@ import type { SourceSelection } from "../../types/sourceSelection";
 import InspectionSource from "./InspectionSource";
 
 export default function TemplateWorkbench() {
+  const [chatOpen,setChatOpen] = useState(false);
   const [repeat,setRepeat] = useState(false);
   const [rowKey,setRowKey] = useState("");
   const [rowValue,setRowValue] = useState("");
   const [sourceMeta,setSourceMeta]=useState<SourceMeta>();
   const [selection, setSelection] = useState<SourceSelection>();
   const [binding, setBinding] = useState("");
+  const formulaRecommendations = useRef(new Map<string,Promise<string>>());
   const [formula, setFormula] = useState("");
   const [previewMode, setPreviewMode] = useState<"draft" | "compare" | "bindings">("draft");
   const compare = previewMode === "compare";
@@ -86,6 +89,7 @@ export default function TemplateWorkbench() {
   }
   const view = sheets[index];
   const recommendations=useBindingRecommendations(showBindings,view,draft?.edits[view?.name],sourceMeta,draft?.id,draft?.recommendationCache);
+  const matches = Object.entries(recommendations.entry?.mapping ?? {});
   const suggested=edit && recommendations.entry?.mapping[recommendations.labels[edit.address]?.[0]];
   const destination=edit && view && bindingTargets(view,[edit.address],draft?.edits[view.name]).get(edit.address);
   const dynamic=Object.values(draft?.repeats ?? {}).some(rules=>Object.keys(rules).length);
@@ -164,6 +168,11 @@ export default function TemplateWorkbench() {
     : !selection ? "请检查巡检数据源连接，并等待筛选完成。"
     : dynamic ? "" : !selection.row && selection.count > 1 ? `命中 ${selection.count} 条记录，请在预览记录下点「选用这条记录」。` : !selection.row ? "未命中巡检记录，无法生成 Excel。" : "";
   return (
+    <div className={chatOpen ? styles.withChat : undefined}>
+    <InspectionChat key={draft?.id} open={chatOpen} setOpen={setChatOpen} context={{
+      sheet: view?.name, cell: edit?.address, label: edit && view && draft ? templateFieldName(view, edit.address, edit.text, draft.edits[view.name]) : undefined,
+      binding: edit ? (binding === "=formula" ? formula : binding) : undefined, fields: sourceMeta?.fields ?? [],
+    }} />
     <section className={styles.desk} aria-label="模板校对">
       <section className="desk-panel">
       <h2><small aria-hidden="true">01</small>报表模板</h2>
@@ -246,7 +255,10 @@ export default function TemplateWorkbench() {
             </Button>
             {showBindings && <section aria-label="绑定变量预览" className={styles.horizontalScroll}>
               <h3>{view.name} · 已绑定 {bindings.length} 个单元格</h3>
-              <p role="status">{recommendations.entry?.status==="pending" ? "正在推荐，可继续手动绑定" : recommendations.entry?.status==="ready" ? "推荐已就绪，点击单元格查看" : recommendations.entry?.status==="error" ? <>推荐暂不可用，可手动绑定。<Button onClick={recommendations.retry}>重试推荐</Button></> : ""}</p>
+              <p role="status">{recommendations.entry?.status==="pending" ? "正在推荐，可继续手动绑定" : recommendations.entry?.status==="ready" ? <> {matches.length ? `AI 推荐了 ${matches.length} 项字段匹配` : "AI 未匹配到可推荐的变量"} <Button onClick={recommendations.retry}>重新调用 AI</Button></> : recommendations.entry?.status==="error" ? <>推荐暂不可用，可手动绑定。<Button onClick={recommendations.retry}>重试推荐</Button></> : ""}</p>
+              {matches.length > 0 && <ul aria-label="AI 推荐变量" className={styles.recommendationList}>
+                {matches.map(([label,key])=><li key={label}><strong>{label}</strong> → {sourceMeta?.fields.find(field=>field.key===key)?.label} <code>{key}</code></li>)}
+              </ul>}
               {!bindings.length ? <p>当前工作表还没有已确认的绑定。点击草稿单元格，选择来源字段后点「确认字段绑定」。</p> : <>
                 <p>{!selection ? "等待后端返回巡检记录。" :
                   `${selection.meta.name} · ${selection.row ? `任务 ${selection.row.code}` : selection.count ? `命中 ${selection.count} 条，请用筛选条件缩小范围到一条再预览取值。` : "未找到记录，请核对。"}`}</p>
@@ -307,7 +319,7 @@ export default function TemplateWorkbench() {
                     <p>{destination ? `将写入 ${destination}` : "此处没有可填写的目标格，请选择空格或变量占位格。"}</p>
                     {conflict && <p>此格已由 {conflict[0]} 绑定，请先取消原绑定。</p>}
                     {suggested && <Button onClick={()=>setBinding(suggested)}>采用推荐 · {sourceMeta.fields.find(field=>field.key===suggested)?.label}（{suggested}）</Button>}
-                    {recommendations.entry?.status==="ready" && !suggested && <p>此格暂无推荐，可手动选择字段或使用公式。</p>}
+                    {binding!=="=formula" && recommendations.entry?.status==="ready" && !suggested && <p>此格暂无推荐，可手动选择字段或使用公式。</p>}
                     <label htmlFor="binding-source-field">绑定来源字段</label>
                     <Select
                       key={`${view.name}:${edit.address}`}
@@ -325,7 +337,7 @@ export default function TemplateWorkbench() {
                         ...sourceMeta.fields.map(field => ({ value: field.key, label: `${field.label} · ${field.key}` })),
                       ]}
                     />
-                    {binding === "=formula" && <FormulaEditor formula={formula} setFormula={setFormula} fields={sourceMeta.fields} preview={formulaPreview} />}
+                    {binding === "=formula" && <FormulaEditor key={`${draft.id}:${view.name}:${edit.address}`} cache={formulaRecommendations.current} fieldLabel={recommendations.labels[edit.address]?.join(" / ") || templateFieldName(view,edit.address,edit.text,draft.edits[view.name],true)} formula={formula} setFormula={setFormula} fields={sourceMeta.fields} preview={formulaPreview} />}
                     <label><input type="checkbox" checked={repeat} onChange={event=>setRepeat(event.target.checked)} />按筛选记录向右填充</label>
                     {repeat && <div>
                       <p>每条记录占一列，含起始格最多 13 列。保留其他业务列，后续记录在右侧延伸。</p>
@@ -412,5 +424,6 @@ export default function TemplateWorkbench() {
         </section>
       )}
     </section>
+    </div>
   );
 }
