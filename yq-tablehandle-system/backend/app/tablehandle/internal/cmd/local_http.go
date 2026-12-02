@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"context"
+	"multi-system/yq-tablehandle-system/backend/app/tablehandle/internal/logic/ledger"
 	"os"
 
 	"github.com/gogf/gf/v2/frame/g"
@@ -32,6 +33,12 @@ func localHTTP(ctx context.Context, parser *gcmd.Parser) error {
 	server.SetAddr(address)
 	server.SetClientMaxBodySize(9 << 20)
 	tablehandle.Bind(server, dir)
+	archive, err := ledger.OpenLocal(os.Getenv("TABLEHANDLE_LEDGER_DB"))
+	if err != nil {
+		return err
+	}
+	defer archive.Close()
+	tablehandle.BindLedger(server, archive)
 	server.Run()
 	return nil
 }

@@ -20,7 +20,7 @@ def module_path() -> str:
     for line in (ROOT / "go.mod").read_text().splitlines():
         line = line.strip()
         if line.startswith("module "):
-            return line.split(None, 1)[1]
+            return line.split(None, 1)[1] + '/' + DAO_DIR.parents[1].relative_to(ROOT).as_posix()
     raise SystemExit("dao shape: go.mod 中找不到 module 行")
 
 

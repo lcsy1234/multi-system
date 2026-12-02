@@ -14,6 +14,7 @@ export async function fillDynamicRows(
   missing: string[],
   resolve: (field: CellBinding, row: InspectionRecord) => { value?: string; error?: string },
   take=recordColumnLimit,
+  onRecords?:(records:InspectionRecord[])=>void,
 ) {
   const queries = new Map<string, ReturnType<SourceSelection['queryRow']>>();
   const output: SheetView[] = [];
@@ -66,7 +67,9 @@ export async function fillDynamicRows(
       };
       let next = col;
       let append = false;
-      for (const [i, record] of records.slice(0, take).entries()) {
+      const selected=records.slice(0,take);
+      onRecords?.(selected);
+      for (const [i, record] of selected.entries()) {
         if (i) {
           next++;
           const existing = rows[row - 1].cells.find((cell) => cell.address === colName(next) + row);

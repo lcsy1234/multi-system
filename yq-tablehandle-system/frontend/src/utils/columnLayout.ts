@@ -37,6 +37,7 @@ export function renderColumnLayout(sheet: SheetView, rule: ColumnLayout, fields:
   const read=(record:InspectionRecord,key:string)=>record.values[positions.get(key)!] ?? '';
   const groups = new Map<string,Map<number,string>>();
   let skipped=0;
+  const matched:InspectionRecord[]=[];
   for(const [index,record] of records.entries()) {
     const header = read(record,rule.header);
     let itemRow:number|undefined;
@@ -48,6 +49,7 @@ export function renderColumnLayout(sheet: SheetView, rule: ColumnLayout, fields:
       if(!header.trim()) throw Error(`记录 ${record.code} 缺少巡检批次。`);
     }
     const key=batch ? header : String(index);
+    matched.push(record);
     const column=groups.get(key) ?? new Map<number,string>();
     groups.set(key,column); column.set(first.row,displayValue(rule.header,header));
     if(itemRow!==undefined) {
@@ -76,5 +78,5 @@ export function renderColumnLayout(sheet: SheetView, rule: ColumnLayout, fields:
       if(!values[address]) empty++;
     }
   });
-  return {sheet:{...sheet,widths,rows,lastColumn:colName(width)},values,columns,skipped,empty};
+  return {sheet:{...sheet,widths,rows,lastColumn:colName(width)},values,columns,skipped,empty,matched};
 }

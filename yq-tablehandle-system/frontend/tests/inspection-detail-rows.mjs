@@ -29,7 +29,10 @@ test('735 条命中跨页导出，每行字段对应同一条明细，表尾顺�
     await record.getByRole('cell',{name:'17',exact:true}).waitFor();
     assert.equal(await samples.getByRole('row').count(),2);
     await samples.getByLabel('搜索字段或样例').fill('exec_value');
-    assert.deepEqual(await samples.getByRole('columnheader').allTextContents(),['序号','实际值']);
+    const headers=samples.getByRole('columnheader');
+    assert.equal(await headers.count(),2);
+    await headers.nth(1).getByText('实际值',{exact:true}).waitFor();
+    await headers.nth(1).getByText('exec_value',{exact:true}).waitFor();
     await page.getByRole('button',{name:'数据预览',exact:true}).click();
     for (const [index,address] of ['A2','B2'].entries()) {
       await page.getByRole('button',{name:`编辑 ${address}`,exact:true}).click();

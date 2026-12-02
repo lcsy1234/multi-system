@@ -4,8 +4,8 @@ import { useLocation } from 'react-router-dom';
 import { getPageMeta, getRouter, pickPluginBranches, request, useMenu, type PluginMenuNode } from '@pangu/plugin-sdk';
 import { RequestContext, type JsonRequest } from '../service';
 
-const hostRequest: JsonRequest = async <Result,>(url: string, data?: unknown) => {
-  const response = await request<Result>({ url, method: data === undefined ? 'get' : 'post', data });
+const hostRequest: JsonRequest = async <Result,>(url: string, data?: unknown, _signal?: AbortSignal, method?: 'put') => {
+  const response = await request<Result>({ url, method: method ?? (data === undefined ? 'get' : 'post'), data });
   return response.data;
 };
 

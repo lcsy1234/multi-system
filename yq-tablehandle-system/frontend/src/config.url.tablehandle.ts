@@ -1,4 +1,5 @@
 export const FETCH_URLS = {
+  templates: '/api/report-templates', runs: '/api/report-runs',
   columnReports: '/api/column-reports',
   inspectionChat: '/api/inspection-chat',
   inspectionFormula: '/api/inspection-formula',

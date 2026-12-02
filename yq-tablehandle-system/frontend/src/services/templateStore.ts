@@ -4,6 +4,11 @@ export type CellBinding = string | { formula: string };
 export type TemplateDraft = {
   id: string;
   name: string;
+  version?: number;
+  filename?: string;
+  sourceName?: string;
+  defaults?: Record<string,string>;
+  fieldLabels?: Record<string,string>;
   original: Blob;
   updated: number;
   edits: Record<string, Record<string, string>>;

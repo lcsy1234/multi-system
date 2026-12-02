@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"context"
+	"database/sql"
 	"multi-system/yq-tablehandle-system/backend/app/tablehandle/internal/controller/tablehandle"
 	"multi-system/yq-tablehandle-system/backend/utility/worker"
 	"os"
@@ -91,6 +92,12 @@ var Http = gcmd.Command{
 		defer os.RemoveAll(dir)
 		s.SetClientMaxBodySize(9 << 20)
 		tablehandle.Bind(s, dir)
+		archive, err := sql.Open("postgres", cfg.Database.Default.DSN())
+		if err != nil {
+			return err
+		}
+		defer archive.Close()
+		tablehandle.BindLedger(s, archive)
 		s.Group("/v1", func(group *ghttp.RouterGroup) {
 			group.Bind(demo.New(manager))
 		})

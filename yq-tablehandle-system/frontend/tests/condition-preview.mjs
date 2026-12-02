@@ -23,7 +23,7 @@ test('B3 只列执行时间；结果格随筛选换批，不把试色写入规�
     await button('绑定变量').waitFor();assert.equal(await toggle.count(),0);
     await page.setViewportSize({width:1600,height:900});
     await button('绑定变量').click();await toggle.click();
-    const assertRight=async()=>{const left=await sheet.boundingBox(),right=await samples.boundingBox();assert.ok(right.x>=left.x+left.width,'样例在模板右侧');};
+    const assertRight=async()=>{const left=await sheet.locator('..').boundingBox(),right=await samples.boundingBox();assert.ok(right.x>=left.x+left.width,'样例在模板右侧');assert.ok(Math.abs(left.y+left.height-right.y-right.height)<=1,'预览底部跟随模板');};
     await assertRight();
     await page.setViewportSize({width:390,height:844});
     const upper=await sheet.boundingBox(),lower=await samples.boundingBox();
@@ -64,7 +64,12 @@ test('真实杀菌机模板：B3 的候选与同批巡检时间一致', {skip:!p
     await button('绑定变量').click();await button('编辑 B3').click();
     await button('数据预览').click();
     const grid=page.getByRole('region',{name:'滚动查看预览数据'});
+    await page.setViewportSize({width:1600,height:900});
     await grid.getByRole('cell').first().waitFor();
+    const sheetBottom=await page.getByRole('table',{name:'模板草稿',exact:true}).locator('..').evaluate(element=>element.getBoundingClientRect().bottom);
+    const previewBottom=await page.getByRole('region',{name:'当前筛选数据'}).evaluate(element=>element.getBoundingClientRect().bottom);
+    assert.ok(Math.abs(sheetBottom-previewBottom)<=1,'模板与数据预览底部对齐');
+    assert.ok(await grid.evaluate(element=>{element.scrollTop=element.scrollHeight;return element.scrollTop>0;}),'多出的记录在表格内滚动');
     const maxHeight=await grid.locator('tbody tr').evaluateAll(rows=>Math.max(...rows.map(row=>row.getBoundingClientRect().height)));
     assert.ok(maxHeight<=34,`预览数据行过高：${maxHeight}px`);
     assert.ok(await grid.evaluate(element=>{element.scrollLeft=element.scrollWidth;return element.scrollLeft>0;}),'宽表可以横向滚动');

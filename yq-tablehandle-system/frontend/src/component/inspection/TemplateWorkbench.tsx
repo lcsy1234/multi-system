@@ -1,5 +1,8 @@
 import { useContext, useEffect, useMemo, useRef, useState } from "react";
 import { RequestContext } from '../../service';
+import { FETCH_URLS } from '../../config.url.tablehandle';
+import ArchiveTable from './ArchiveTable';
+import {persistTemplate,loadTemplate} from '../../services/reportLedger';
 import { generateColumnWorkbook } from '../../services/columnReport';
 import { recommendationLabels } from "../../hooks/useBindingRecommendations";
 import { displayValue, executionField, reportRecordLimit, sourceDay, type SourceMeta } from "../../services/inspectionStore";
@@ -67,6 +70,7 @@ export default function TemplateWorkbench({ online = false, section, onSection }
   const [take,setTake]=useState<number|null>(reportRecordLimit);
   const [configuringColumns,setConfiguringColumns]=useState(false);
   const [accepted,setAccepted]=useState(false);
+  const runMeta=useRef<{id:string;filled:number}>();
   const [sessionLayouts,setSessionLayouts]=useState<TemplateDraft['columnLayouts']>();
   const [reportError, setReportError] = useState("");
   const resultPanel = useRef<HTMLElement>(null);
@@ -114,6 +118,7 @@ export default function TemplateWorkbench({ online = false, section, onSection }
   }
   useEffect(() => {
     void run(async () => {
+      if(online)return;
       const items = await listDrafts();
       setLibrary(items);
       if (items.length) await display(await readDraft(items[0].id));
@@ -122,6 +127,8 @@ export default function TemplateWorkbench({ online = false, section, onSection }
   function maySwitch() {
     return (!dirty && !edit) || window.confirm("放弃尚未保存的修改？");
   }
+  async function storeDraft(next:TemplateDraft){if(!online){await saveDraft(next);setLibrary(await listDrafts());return next}return persistTemplate(request,{...next,sourceName:sourceMeta?.name??next.sourceName,fieldLabels:sourceMeta?Object.fromEntries(sourceMeta.fields.map(field=>[field.key,field.label])):next.fieldLabels});}
+  async function adopt(){if(!runMeta.current||!draft?.version||dirty||!report||!selection)throw Error('请先保存当前模板，再采用结果');const {id,filled}=runMeta.current;await request(FETCH_URLS.runs,{id,filled,name:report.name,templateId:draft.id,version:draft.version,source:selection.meta.name,take:matrixMode||detailMode||dynamic?take:null,filters:{...selection.appliedQuery,sourceId:selection.meta.id,labels:Object.fromEntries(selection.meta.fields.map(field=>[field.key,field.label])),record:selection.row?.code}});if(runMeta.current?.id===id)setAccepted(true);}
   function leaveCell() {
     if (edit && !window.confirm("放弃当前单元格尚未确认的修改？")) return false;
     setEdit(undefined);
@@ -200,13 +207,15 @@ export default function TemplateWorkbench({ online = false, section, onSection }
     const prefix=bounded ? await recordPrefix(selection,target,selection.loadRows) : selection;
     const detailRecords=prefix.rows;
     const all=online ? prefix : {count:selection.count,rows:prefix.rows.slice(0,reportRecordLimit)};
-    const {values,missing,result}=await renderBatch(sheets,draft,selection,detailRecords,all,online ? take ?? reportRecordLimit : reportRecordLimit);
+    const {values,missing,result,actual}=await renderBatch(sheets,draft,selection,detailRecords,all,online ? take ?? reportRecordLimit : reportRecordLimit);
     if ((matrixMode || detailMode) && !all.count) result.notes.push('无匹配明细');
     if(online && bounded) result.notes.push(`命中 ${selection.count} 条，本次截取前 ${target} 条。`);
     else if (matrixMode && all.count > reportRecordLimit) result.notes.push(`动态列命中 ${all.count} 条，本次仅填入前 ${reportRecordLimit} 条。`);
-    await exportBatch(draft,selection,detailRecords,bounded,result,values,missing,current);
+    await exportBatch(draft,selection,detailRecords,bounded,result,values,missing,current,actual);
   }
   async function renderBatch(sheets:SheetView[],draft:TemplateDraft,selection:SourceSelection,detailRecords:SourceSelection['rows'],all:Pick<SourceSelection,'count'|'rows'>,limit:number) {
+    const used=new Map<string,number>();
+    function track(records:SourceSelection['rows']){const batch=new Map<string,number>();for(const record of records){const key=JSON.stringify([record.code,record.values]);const count=(batch.get(key)??0)+1;batch.set(key,count);used.set(key,Math.max(count,used.get(key)??0));}}
     const results = sheets.map(sheet => layouts?.[sheet.name] || matrices.get(sheet.name) || detailRows.get(sheet.name) ? {values:{...draft.edits[sheet.name]}, missing:[] as string[]} : filled(sheet));
     const values = Object.fromEntries(sheets.map((sheet, pos) => [sheet.name, results[pos].values]));
     const missing = results.flatMap(result => result.missing);
@@ -216,6 +225,7 @@ export default function TemplateWorkbench({ online = false, section, onSection }
       const rule=layouts?.[sheet.name];
       if(rule) {
         const output=renderColumnLayout(sheet,rule,selection.meta.fields,detailRecords,draft.edits[sheet.name]);
+        track(output.matched);
         values[sheet.name]=output.values;
         const first=coords(rule.start),last=coords(rule.end);
         for(const [bound,field] of Object.entries(draft.bindings?.[sheet.name] ?? {})) {
@@ -235,6 +245,7 @@ export default function TemplateWorkbench({ online = false, section, onSection }
       }
       const prototype = detailRows.get(sheet.name);
       if (prototype) {
+        track(detailRecords);
         const fields = new Map<string,import('../../services/templateStore').CellBinding>();
         for(const [bound,binding] of Object.entries(draft.bindings?.[sheet.name] ?? {})) {
           const target=targets.get(sheet.name)?.get(bound);
@@ -248,6 +259,7 @@ export default function TemplateWorkbench({ online = false, section, onSection }
       }
       const layout = matrices.get(sheet.name);
       if (layout) {
+        track(all.rows);
         const fields = {...draft.bindings?.[sheet.name]};
         for (const row of sheet.rows.slice(0,layout.header-1)) for (const cell of row.cells) {
           const address = cell.address, template = values[sheet.name][address] ?? cell.text;
@@ -268,10 +280,11 @@ export default function TemplateWorkbench({ online = false, section, onSection }
         missing.push(`${sheet.name} ${slot.address}（未绑定来源字段）`);
       }
     }
-    const result=await fillDynamicRows(sheets.filter(sheet=>!rendered.has(sheet.name)),draft,{...selection,...all},targets,values,missing,resolveBinding,limit);
+    const result=await fillDynamicRows(sheets.filter(sheet=>!rendered.has(sheet.name)),draft,{...selection,...all},targets,values,missing,resolveBinding,limit,track);
+    if(selection.row&&sheets.some(sheet=>!rendered.has(sheet.name)&&Object.keys(draft.bindings?.[sheet.name]??{}).some(key=>!draft.repeats?.[sheet.name]?.[key])))track([selection.row]);
     result.sheets = sheets.map(sheet => rendered.get(sheet.name) ?? result.sheets.find(item=>item.name===sheet.name)!);
     result.notes.push(...columnNotes);
-    return {result,values,missing};
+    return {result,values,missing,actual:[...used.values()].reduce((sum,count)=>sum+count,0)};
   }
   const [sample,setSample]=useState<ConditionSample>();
   const [sampleError,setSampleError]=useState('');
@@ -296,7 +309,7 @@ export default function TemplateWorkbench({ online = false, section, onSection }
     }
     return ()=>{active=false;};
   },[previewMode,selection,draft,view,sampleRows,layouts,sourceMeta]);
-  async function exportBatch(draft:TemplateDraft,selection:SourceSelection,detailRecords:SourceSelection['rows'],bounded:boolean,result:Awaited<ReturnType<typeof fillDynamicRows>>,values:Record<string,Record<string,string>>,missing:string[],current:()=>boolean) {
+  async function exportBatch(draft:TemplateDraft,selection:SourceSelection,detailRecords:SourceSelection['rows'],bounded:boolean,result:Awaited<ReturnType<typeof fillDynamicRows>>,values:Record<string,Record<string,string>>,missing:string[],current:()=>boolean,actual:number) {
     let original = draft.original;
     const backendLayouts = {...layouts};
     const backendFields = [...selection.meta.fields];
@@ -346,6 +359,7 @@ export default function TemplateWorkbench({ online = false, section, onSection }
     const blob = await exportWorkbook(original, result.sheets, values);
     if (!current()) return;
     const url = URL.createObjectURL(blob);
+    runMeta.current={id:crypto.randomUUID(),filled:actual};
     const code=selection.row?.code ?? "筛选结果";
     const name = `${draft.name.replace(/\.xlsx$/i, "")}-${code}.xlsx`;
     const columns=online ? sheets.flatMap(sheet=>{
@@ -393,10 +407,11 @@ export default function TemplateWorkbench({ online = false, section, onSection }
       binding: edit ? (binding === "=formula" ? formula : binding) : undefined, fields: sourceMeta?.fields ?? [],
     }} />
     <section className={`${styles.desk} ${online ? styles.onlineDesk : ''}`} aria-label="模板校对">
-      {section === '模板列表' && <section className="desk-panel"><h2>模板列表</h2>{!library.length && <p>暂无已保存模板。请在「报表模版」导入并保存。</p>}{library.map(item=><div key={item.id}><Button type="link" onClick={()=>{if(maySwitch()) void run(async()=>{await display(await readDraft(item.id));onSection?.('报表模版');});}}>{item.name}</Button></div>)}</section>}
+      {online&&<div hidden={section!=='模板列表'}><ArchiveTable active={section==='模板列表'} onCreate={()=>{if(maySwitch()){setDraft(undefined);setSheets([]);setEdit(undefined);setDirty(false);onSection?.('报表模版')}}} onOpen={(id,fill)=>{if(maySwitch())void run(async()=>{await display(await loadTemplate(request,id));onSection?.(fill?'巡检数据源':'报表模版')})}}/>{notice&&<p role="status">{notice}</p>}</div>}
       <section className="desk-panel" hidden={online && section !== '报表模版'}>
       <h2><small aria-hidden="true">01</small>报表模板</h2>
-      <p className="desk-caption">选择空白表样，校对后保存在当前浏览器。</p>
+      <p className="desk-caption">选择空白表样，校对后保存到{online?'模板台账':'当前浏览器'}。</p>
+      {online&&draft&&<label>模板名称<input value={draft.name} onChange={event=>{setDraft({...draft,name:event.target.value});setDirty(true)}}/></label>}
       <fieldset disabled={busy || generating}>
         <label className="desk-upload">
           导入 XLSX 原件{" "}
@@ -413,6 +428,7 @@ export default function TemplateWorkbench({ online = false, section, onSection }
                 await display({
                   id: crypto.randomUUID(),
                   name: file.name,
+                  filename:file.name,
                   original: file,
                   updated: 0,
                   edits: {},
@@ -613,10 +629,9 @@ export default function TemplateWorkbench({ online = false, section, onSection }
               disabled={!!edit || !dirty}
               onClick={() =>
                 void run(async () => {
-                  await saveDraft({ ...draft, updated: Date.now() });
+                  setDraft(await storeDraft({ ...draft, updated: Date.now() }));
                   setDirty(false);
-                  setLibrary(await listDrafts());
-                  setNotice("已保存到本浏览器");
+                  setNotice(online?'已保存到模板台账':'已保存到本浏览器');
                 })
               }
             >
@@ -626,14 +641,14 @@ export default function TemplateWorkbench({ online = false, section, onSection }
       <p role="status">{busy ? "正在读取或保存模板…" : notice}</p>
       </section>
       <fieldset hidden={online && section !== '巡检数据源'} className="desk-panel" disabled={busy || generating}><InspectionSource take={take} onTake={online && (detailMode || matrixMode || dynamic) ? setTake : undefined} detailMode={detailMode} matrixMode={matrixMode} onSource={setSourceMeta} onSelection={setSelection} previewBindings={previewBindings} filterFields={filterFields} templateId={draft?.id}
-        onFiltersChange={filterFields => {
+        defaults={draft?.defaults} onDefaults={online&&draft?defaults=>{setDraft({...draft,defaults});setDirty(true);setNotice('默认值已调整，请保存模板')}:undefined} onFiltersChange={filterFields => {
           if (!draft) return;
           setDraft({ ...draft, filterFields });
           setDirty(true);
           setNotice("筛选项已调整，请保存模板");
         }} /></fieldset>
       {online && section==='报表模版' && draft && <Button disabled={!!edit} onClick={()=>onSection?.('巡检数据源')}>接入数据并复核排版</Button>}
-      {online && section==='巡检数据源' && <section className="desk-panel"><h2>排版复核</h2>{!draft ? <p>请先在「报表模版」导入模板，或从「模板列表」打开已有模板。</p> : <><p>{draft.name} · {generationBlocker || (report ? '请核对列头、行名和对应数据。' : reportError || '正在用本次数据生成原表预览…')}</p>{sourceMeta && <><label>调整工作表 <select value={index} onChange={event=>setIndex(Number(event.target.value))}>{sheets.map((sheet,position)=><option key={sheet.name} value={position}>{sheet.name}</option>)}</select></label> <Button disabled={!selection?.count} onClick={()=>setConfiguringColumns(true)}>调整动态列排版</Button></>}{reportError && <Button onClick={()=>setRefresh(value=>value+1)}>重试预览</Button>}{report && !accepted && <Button type="primary" onClick={()=>setAccepted(true)}>采用本次结果</Button>}{report && sessionLayouts && <Button onClick={()=>void run(async()=>{const next={...draft,columnLayouts:sessionLayouts,updated:Date.now()};await saveDraft(next);setDraft(next);setSessionLayouts(undefined);setDirty(false);setLibrary(await listDrafts());setNotice('已保存模板及动态列规则');})}>保存为模板规则</Button>}<p role="status">{notice}</p></>}</section>}
+      {online && section==='巡检数据源' && <section className="desk-panel"><h2>排版复核</h2>{!draft ? <p>请先在「报表模版」导入模板，或从「模板列表」打开已有模板。</p> : <><p>{draft.name} · {generationBlocker || (report ? '请核对列头、行名和对应数据。' : reportError || '正在用本次数据生成原表预览…')}</p>{sourceMeta && <><label>调整工作表 <select value={index} onChange={event=>setIndex(Number(event.target.value))}>{sheets.map((sheet,position)=><option key={sheet.name} value={position}>{sheet.name}</option>)}</select></label> <Button disabled={!selection?.count} onClick={()=>setConfiguringColumns(true)}>调整动态列排版</Button></>}{reportError && <Button onClick={()=>setRefresh(value=>value+1)}>重试预览</Button>}{(dirty||!draft.version)&&<Button disabled={busy} onClick={()=>void run(async()=>{setDraft(await storeDraft(draft));setDirty(false);setNotice('已保存到模板台账')})}>保存当前模板</Button>}{report && !accepted && <Button type="primary" disabled={busy||dirty||!draft.version} onClick={()=>void run(adopt)}>采用本次结果</Button>}{report && sessionLayouts && <Button onClick={()=>void run(async()=>{const next={...draft,columnLayouts:sessionLayouts,updated:Date.now()};setDraft(await storeDraft(next));setSessionLayouts(undefined);setDirty(false);setNotice('已保存模板及动态列规则');})}>保存为模板规则</Button>}<p role="status">{notice}</p></>}</section>}
       {online && configuringColumns && view && draft && sourceMeta && <ColumnLayoutSettings key={view.name} sheet={view} fields={sourceMeta.fields} records={selection?.rows.slice(0,take ?? 0) ?? []} edits={draft.edits[view.name] ?? {}} initial={layouts?.[view.name]} onClose={()=>setConfiguringColumns(false)} onApply={rule=>{const next={...layouts,[view.name]:rule};if(section==='巡检数据源')setSessionLayouts(next);else {setDraft({...draft,columnLayouts:next});setSessionLayouts(undefined);setDirty(true);}setConfiguringColumns(false);}}/>}
       {draft && !online && (
         <div className="desk-actions">
@@ -658,7 +673,7 @@ export default function TemplateWorkbench({ online = false, section, onSection }
         <section className="desk-panel desk-result" ref={resultPanel} aria-label="生成的完整报表">
           <h3>本次报表 · {report.name}</h3>
           {online && report.list && <details><summary>核对回填明细（{report.list.rows.length} 条）</summary><Table size="small" scroll={{x:true}} pagination={{pageSize:10,showSizeChanger:false}} rowKey="id" dataSource={report.list.rows.map((row,id)=>({...row,id}))} columns={report.list.columns.map((title,index)=>({title,key:index,dataIndex:String(index)}))}/></details>}
-          {online ? <><p>{report.notes.join('；')}</p>{!!report.missing.length && <p>缺少值：{report.missing.join('、')}</p>}<OnlineWorkbook key={`${report.url}:${accepted}`} name={report.name} url={report.url} readonly={!accepted} /></> : <ReportEditor key={report.url} report={report} initialIndex={reportIndex} />}
+          {online ? <><p>{report.notes.join('；')}</p>{!!report.missing.length && <p>缺少值：{report.missing.join('、')}</p>}<OnlineWorkbook key={`${report.url}:${accepted}`} name={report.name} url={report.url} readonly={!accepted} runId={accepted?runMeta.current?.id:undefined} /></> : <ReportEditor key={report.url} report={report} initialIndex={reportIndex} />}
         </section>
       )}
     </section>

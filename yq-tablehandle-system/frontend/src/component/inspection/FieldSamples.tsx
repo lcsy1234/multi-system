@@ -15,7 +15,7 @@ export default function FieldSamples({fields,rows,total}:{fields:SourceField[];r
     <div className={styles.sampleHeading}><h3>数据预览</h3><small>当前筛选 {total.toLocaleString('zh-CN')} 条 · 预览 {rows.length} 条</small></div>
     <input type="search" aria-label="搜索字段或样例" placeholder="搜索字段或样例" value={query} onChange={event=>setQuery(event.target.value)}/>
     {!rows.length ? <p>本批没有样例。</p> : !visibleRows.length ? <p>本批没有匹配的字段或记录。</p> : <div className={styles.sampleGrid} tabIndex={0} aria-label="滚动查看预览数据" role="region">
-      <table aria-label="本批记录"><thead><tr><th scope="col">序号</th>{visibleColumns.map(field=><th scope="col" key={field.key} title={field.key}>{field.label}</th>)}</tr></thead>
+      <table aria-label="本批记录"><thead><tr><th scope="col">序号</th>{visibleColumns.map(field=><th scope="col" key={field.key} title={`${field.label} · ${field.key}`}><span>{field.label}</span><code>{field.key}</code></th>)}</tr></thead>
         <tbody>{visibleRows.map(row=><tr key={row.number}><th scope="row">{row.number}</th>{visibleColumns.map(field=>{const value=row.values[field.index];return <td key={field.key} title={value}>{keyword && value && matches(value) ? <mark>{value}</mark> : value || '—'}</td>;})}</tr>)}</tbody>
       </table>
     </div>}

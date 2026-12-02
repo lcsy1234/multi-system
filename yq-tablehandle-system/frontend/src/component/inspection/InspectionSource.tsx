@@ -27,7 +27,7 @@ function periodOptions() {
 
 export default function InspectionSource({
   onSelection, onSource, matrixMode, detailMode, take, onTake,
-  previewBindings, filterFields, onFiltersChange, templateId,
+  previewBindings, filterFields, onFiltersChange, templateId, defaults, onDefaults,
 }: {
   onSource: (source:SourceMeta)=>void;
   matrixMode: boolean;
@@ -39,6 +39,8 @@ export default function InspectionSource({
   filterFields: string[];
   onFiltersChange: (fields: string[]) => void;
   templateId?: string;
+  defaults?:Record<string,string>;
+  onDefaults?:(values:Record<string,string>)=>void;
 }) {
   const [opening, setOpening] = useState(false);
   const [values, setValues] = useState<Record<string, string>>({});
@@ -57,7 +59,7 @@ export default function InspectionSource({
     }>(),
     [sample, setSample] = useState(0);
   const [confirmed, setConfirmed] = useState("");
-  useEffect(() => { setValues({}); setPeriod("不限"); setRange(undefined); setDates(null); setKeyword(""); }, [templateId, source?.id]);
+  useEffect(() => { setValues(defaults??{}); setPeriod("不限"); setRange(undefined); setDates(null); setKeyword(""); }, [templateId, source?.id, defaults]);
   useEffect(() => {
     setChoices({});
     const categorical = filterFields.filter(key => !isTimeField(key));
@@ -101,6 +103,7 @@ export default function InspectionSource({
             setResult(next);
             onSelection({
               meta: source, rows:next.rows, queryRow, loadRows,
+              appliedQuery: inspectionFilters(effectivePeriod,filterFields,values,keyword),
               query: usesInspectionFile() ? undefined : inspectionFilters(effectivePeriod,filterFields,values,keyword),
               row: next.count === 1 ? next.rows[0] : undefined,
               count: next.count,
@@ -153,6 +156,7 @@ export default function InspectionSource({
             {source.name} · <span>共 {source.count} 条巡检记录</span>
           </p>
           <section aria-label="变量筛选">
+            {onDefaults&&<Button onClick={()=>onDefaults(Object.fromEntries(filterFields.filter(key=>values[key]).map(key=>[key,values[key]])))}>将当前字段值设为模板默认值</Button>}
             <h4>ADS 数据筛选</h4>
             <details><summary>查看 ADS 字段和样例值</summary>
               <div className={styles.previewScroll}><table aria-label="ADS 字段和样例值"><thead><tr><th>字段名称</th><th>字段编码</th><th>当前结果中的样例值</th><th>筛选项</th></tr></thead>
@@ -224,7 +228,7 @@ export default function InspectionSource({
                   onChange={(event) => {
                     setSample(Number(event.target.value));
                     setConfirmed("");
-                    onSelection({ meta: source, rows:result.rows, queryRow, loadRows, count: result.count });
+                    onSelection({ meta: source, rows:result.rows, queryRow, loadRows, count: result.count, appliedQuery:inspectionFilters(effectivePeriod,filterFields,values,keyword) });
                   }}
                 >
                   {result.rows.map((row, index) => (
@@ -237,7 +241,7 @@ export default function InspectionSource({
               {!detailMode && !matrixMode && result.count > 1 && record && <div>
                 <Button htmlType="button" disabled={confirmed === record.code} onClick={() => {
                   setConfirmed(record.code);
-                  onSelection({ meta: source, rows:result.rows, queryRow, loadRows, count: result.count, row: record });
+                  onSelection({ meta: source, rows:result.rows, queryRow, loadRows, count: result.count, row: record, appliedQuery:inspectionFilters(effectivePeriod,filterFields,values,keyword) });
                 }}>选用这条记录</Button>
                 {confirmed && <span role="status"> 本次报表使用：{confirmed}</span>}
               </div>}

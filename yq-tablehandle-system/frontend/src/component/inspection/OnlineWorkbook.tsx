@@ -1,13 +1,15 @@
-import { useEffect, useRef, useState } from 'react';
+import { useContext, useEffect, useRef, useState } from 'react';
 import { Button, Space } from 'antd';
 import { downloadFile } from '../../utils/download';
-import { saveWorkbook } from '../../services/onlineSnapshot';
+import {RequestContext} from '../../service';
+import {FETCH_URLS} from '../../config.url.tablehandle';
 import styles from './OnlineWorkbook.module.less';
 
 const editor = new URL('../../../workbook-engine/dist/editor.htm', import.meta.url).href;
-type Props = { url?: string; file?: Blob; snapshot?: object; name: string; readonly?: boolean };
+type Props = { url?: string; file?: Blob; snapshot?: object; name: string; readonly?: boolean;runId?:string };
 
-export default function OnlineWorkbook({ url, file, snapshot, name, readonly = false }: Props) {
+export default function OnlineWorkbook({ url, file, snapshot, name, readonly = false,runId }: Props) {
+  const request=useContext(RequestContext);
   const frame = useRef<HTMLIFrameElement>(null);
   const channel = useRef<MessagePort>();
   const [ready, setReady] = useState(false);
@@ -30,8 +32,9 @@ export default function OnlineWorkbook({ url, file, snapshot, name, readonly = f
           finally {window.setTimeout(()=>URL.revokeObjectURL(link),1000);}
         }
         if (data.kind === 'snapshot') {
-          try { await saveWorkbook({ name, snapshot: data.snapshot }); setNotice('在线报表已保存到本机。'); }
-          catch { setNotice('保存失败，请检查浏览器存储空间并重试。'); }
+          if(!runId||readonly)return;
+          try { await request(`${FETCH_URLS.runs}/${runId}/workbook`,{snapshot:data.snapshot},undefined,'put'); setNotice('在线报表已保存到报表记录。'); }
+          catch(error) { setNotice(`保存失败，请重试：${String(error)}`); }
         }
       };
       frame.current?.contentWindow?.postMessage({ kind: 'open-sheet', bytes, snapshot, name, readonly }, new URL(editor).origin, [port2, ...(bytes ? [bytes] : [])]);
