@@ -2,6 +2,7 @@ package report
 
 import (
 	"bytes"
+	"strconv"
 	"testing"
 
 	"github.com/xuri/excelize/v2"
@@ -67,5 +68,32 @@ func TestColumnWorkbookRoundTrip(t *testing.T) {
 	}
 	if names := output.GetDefinedName(); len(names) != 1 || names[0].RefersTo != "Sheet1!$A$1:$E$5" {
 		t.Fatalf("print area: %+v", names)
+	}
+}
+
+func BenchmarkColumnWorkbook(b *testing.B) {
+	for _, count := range []int{100, 1000} {
+		b.Run(strconv.Itoa(count), func(b *testing.B) {
+			records := make([]map[string]string, count)
+			for index := range records {
+				records[index] = map[string]string{"batch": strconv.Itoa(index), "value": "08"}
+			}
+			rule := ColumnRule{Mode: "record", Start: "A1", End: "C3", Header: "batch", Lines: map[int]string{2: "value", 3: "value"}}
+			b.ReportAllocs()
+			b.ResetTimer()
+			for iteration := 0; iteration < b.N; iteration++ {
+				book := excelize.NewFile()
+				if _, err := WriteColumnWorkbook(book, "Sheet1", rule, []string{"batch", "value"}, records, 3, 3); err != nil {
+					book.Close()
+					b.Fatal(err)
+				}
+				buffer, err := book.WriteToBuffer()
+				book.Close()
+				if err != nil {
+					b.Fatal(err)
+				}
+				b.ReportMetric(float64(buffer.Len()), "xlsx-bytes")
+			}
+		})
 	}
 }

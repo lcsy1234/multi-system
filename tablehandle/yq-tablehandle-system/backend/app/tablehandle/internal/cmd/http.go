@@ -98,6 +98,8 @@ var Http = gcmd.Command{
 		}
 		defer archive.Close()
 		tablehandle.BindLedger(s, archive)
+		stopAutomation := tablehandle.StartInspectionAutomation(ctx, archive)
+		defer stopAutomation()
 		s.Group("/v1", func(group *ghttp.RouterGroup) {
 			group.Bind(demo.New(manager))
 		})

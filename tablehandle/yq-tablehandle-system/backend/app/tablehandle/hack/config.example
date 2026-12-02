@@ -14,7 +14,7 @@ gfcli:
         descriptionTag: true
         noModelComment: true
         path: "./internal"
-        tables: "demo_item,report_template,report_run"
+        tables: "demo_item,report_template,report_run,auto_release,auto_schedule,auto_job,auto_input,auto_item,auto_review,auto_recalc,auto_item_tag"
         # 金额列统一生成 decimal.Decimal，禁止 float64。
         typeMapping:
           decimal:

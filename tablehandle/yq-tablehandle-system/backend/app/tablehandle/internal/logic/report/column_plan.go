@@ -9,13 +9,15 @@ import (
 )
 
 type ColumnRule struct {
-	Mode   string         `json:"mode"`
-	Start  string         `json:"start"`
-	End    string         `json:"end"`
-	Header string         `json:"header"`
-	Item   string         `json:"item"`
-	Value  string         `json:"value"`
-	Lines  map[int]string `json:"lines"`
+	Mode          string            `json:"mode"`
+	Start         string            `json:"start"`
+	End           string            `json:"end"`
+	Header        string            `json:"header"`
+	Item          string            `json:"item"`
+	Value         string            `json:"value"`
+	Lines         map[int]string    `json:"lines"`
+	BlockWidth    int               `json:"blockWidth,omitempty"`
+	BlockBindings map[string]string `json:"blockBindings,omitempty"`
 }
 
 type ColumnPlan struct {
@@ -27,6 +29,13 @@ type ColumnPlan struct {
 }
 
 func PlanColumns(rule ColumnRule, fields []string, records []map[string]string, width, height int) (ColumnPlan, error) {
+	if rule.Mode == "block" {
+		block, err := inspectColumnBlock(rule, fields, width, height)
+		if err != nil {
+			return ColumnPlan{}, err
+		}
+		return planColumnBlocks(block, rule.BlockBindings, records, width, height)
+	}
 	plan := ColumnPlan{Values: map[string]string{}, Width: width}
 	invalid := func(message string) (ColumnPlan, error) {
 		return ColumnPlan{}, gerror.NewCode(gcode.CodeInvalidParameter, message)

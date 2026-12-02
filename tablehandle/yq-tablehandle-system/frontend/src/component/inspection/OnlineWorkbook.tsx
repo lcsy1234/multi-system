@@ -6,14 +6,19 @@ import {FETCH_URLS} from '../../config.url.tablehandle';
 import styles from './OnlineWorkbook.module.less';
 
 const editor = new URL('../../../workbook-engine/dist/editor.htm', import.meta.url).href;
-type Props = { url?: string; file?: Blob; snapshot?: object; name: string; readonly?: boolean;runId?:string };
+export type WorkbookCellEdit = { sheet: string; address: string; value: string | number | boolean | null };
+type Props = { url?: string; file?: Blob; snapshot?: object; name: string; readonly?: boolean;readonlyTitle?:string;runId?:string;
+  onCellEdits?: (edits: WorkbookCellEdit[]) => Promise<void> };
 
-export default function OnlineWorkbook({ url, file, snapshot, name, readonly = false,runId }: Props) {
+export default function OnlineWorkbook({ url, file, snapshot, name, readonly = false,readonlyTitle,runId,onCellEdits }: Props) {
   const request=useContext(RequestContext);
   const frame = useRef<HTMLIFrameElement>(null);
   const channel = useRef<MessagePort>();
   const [ready, setReady] = useState(false);
   const [exporting,setExporting]=useState(false);
+  const [saving, setSaving] = useState(false);
+  const saveCellEdits = useRef(onCellEdits);
+  saveCellEdits.current = onCellEdits;
   const [notice, setNotice] = useState('正在还原工作簿…');
   useEffect(() => () => { channel.current?.close(); channel.current = undefined; }, []);
   async function connect() {
@@ -24,7 +29,19 @@ export default function OnlineWorkbook({ url, file, snapshot, name, readonly = f
       if (channel.current !== port1) return;
       port1.onmessage = async ({ data }) => {
         if (data.kind === 'ready') { setReady(true); setNotice(''); }
-        if (data.kind === 'error') {setExporting(false);setNotice(data.message);}
+        if (data.kind === 'error') {setExporting(false);setSaving(false);setNotice(data.message);}
+        if (data.kind === 'cell-edits' && saveCellEdits.current) {
+          try {
+            if (!data.edits.length) { setNotice('没有待保存的改值。'); return; }
+            await saveCellEdits.current(data.edits);
+            port1.postMessage('saved-edits');
+            setNotice('已保存改值。');
+          } catch (error) {
+            setNotice(`保存失败：${error instanceof Error ? error.message : String(error)}`);
+          } finally {
+            setSaving(false);
+          }
+        }
         if (data.kind === 'exported') {
           setExporting(false);
           const link=URL.createObjectURL(new Blob([data.bytes],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'}));
@@ -37,12 +54,15 @@ export default function OnlineWorkbook({ url, file, snapshot, name, readonly = f
           catch(error) { setNotice(`保存失败，请重试：${String(error)}`); }
         }
       };
-      frame.current?.contentWindow?.postMessage({ kind: 'open-sheet', bytes, snapshot, name, readonly }, new URL(editor).origin, [port2, ...(bytes ? [bytes] : [])]);
+      frame.current?.contentWindow?.postMessage({ kind: 'open-sheet', bytes, snapshot, name, readonly, cellEditsOnly: !!onCellEdits }, new URL(editor).origin, [port2, ...(bytes ? [bytes] : [])]);
     } catch { setNotice('读取工作簿失败，请重新打开。'); }
   }
   return <section aria-label={readonly ? '在线模板预览' : '在线报表编辑器'}>
-    {!readonly && <Space><Button disabled={!ready} onClick={() => channel.current?.postMessage('save')}>保存在线报表</Button>
-      <Button disabled={!ready} loading={exporting} onClick={()=>{setExporting(true);channel.current?.postMessage('export');}}>导出 Excel</Button></Space>}
-    <p role="status">{notice}</p><iframe ref={frame} title={readonly ? '模板原件' : '在线报表'} src={editor} className={styles.frame} onLoad={connect} />
+    {!readonly && <Space><Button disabled={!ready} loading={saving} onClick={() => {
+      if (onCellEdits) setSaving(true);
+      channel.current?.postMessage('save');
+    }}>保存在线报表</Button>
+      {!onCellEdits && <Button disabled={!ready} loading={exporting} onClick={()=>{setExporting(true);channel.current?.postMessage('export');}}>导出 Excel</Button>}</Space>}
+    <p role="status">{notice}</p><iframe ref={frame} title={readonly ? readonlyTitle ?? '模板原件' : '在线报表'} src={editor} className={styles.frame} onLoad={connect} />
   </section>;
 }

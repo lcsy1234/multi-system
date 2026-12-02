@@ -39,6 +39,8 @@ func localHTTP(ctx context.Context, parser *gcmd.Parser) error {
 	}
 	defer archive.Close()
 	tablehandle.BindLedger(server, archive)
+	stopAutomation := tablehandle.StartInspectionAutomation(ctx, archive)
+	defer stopAutomation()
 	server.Run()
 	return nil
 }

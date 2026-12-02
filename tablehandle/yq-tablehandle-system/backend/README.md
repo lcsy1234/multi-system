@@ -2,6 +2,8 @@
 
 本项目从 `template-gf` 的 `ai.hy` 分支（`4d4617c3`）完整派生。业务服务为 `app/tablehandle`，保留种子四角色、生成器和守卫。默认 HTTP 运行本地报表模式（不依赖 PG 或 Redis）；配置种子基础设施后设置 `TABLEHANDLE_SEED_HTTP=1`，同一 HTTP 入口同时提供报表接口和种子服务。业务使用说明见 [tablehandle](app/tablehandle/README.md)。
 
+自动巡检计划的访问授权由服务端环境变量 `TABLEHANDLE_AUTOMATION_ACCESS` 提供。该变量接受 JSON 数组，每项包括 `name`、随机生成的 `token`（至少 32 字符）、`manage` 和 `factories`（工厂编码数组）。访问密钥由部署环境注入。浏览器登录后使用单进程、八小时的 HttpOnly 会话。同源 HTTPS 部署设 `TABLEHANDLE_AUTOMATION_SECURE_COOKIE=1`。切换或重启服务实例后重新登录。正式宿主身份与工厂关系仍需接入部署方的可信映射。
+
 
 基于 **GoFrame V2 + PostgreSQL** 的**大仓模式（mono-repo）**种子项目，用于快速创建新服务。开箱包含：
 

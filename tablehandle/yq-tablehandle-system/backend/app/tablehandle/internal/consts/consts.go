@@ -7,3 +7,17 @@ const (
 	QueueDefault  = "default"
 	QueueLow      = "low"
 )
+
+const (
+	ReportJobPending      = "PENDING"
+	ReportJobReading      = "READING"
+	ReportJobReady        = "READY"
+	ReportJobSourceFailed = "SOURCE_FAILED"
+	ReportJobRunning      = "RUNNING"
+	ReportJobDone         = "DONE"
+	ReportJobPartial      = "PARTIAL"
+	ReportJobFailed       = "FAILED"
+	ReportItemReview      = "PENDING_REVIEW"
+	ReportItemConfirmed   = "CONFIRMED"
+	ReportItemFailed      = "FAILED"
+)

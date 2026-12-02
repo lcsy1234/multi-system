@@ -50,6 +50,11 @@ func ledgerHandler(action ledgerAction) ghttp.HandlerFunc {
 func BindLedger(server *ghttp.Server, db *sql.DB) {
 	group := server.Group("/api")
 	store := ledger.Store{DB: db}
+	access := loadAutomationAccess()
+	bindAutomationSchedules(group, store, access)
+	bindAutomationResults(group, store, access)
+	bindAutomationReviews(group, store, access)
+	bindAutomationJobs(group, store, access)
 	for _, route := range []string{"/report-templates", "/report-runs"} {
 		runs := route == "/report-runs"
 		group.GET(route, ledgerHandler(func(req *ghttp.Request, _ string) (any, error) {

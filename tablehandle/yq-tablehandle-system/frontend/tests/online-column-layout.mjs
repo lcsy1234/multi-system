@@ -32,8 +32,10 @@ test('非标准动态列：框选、按批次和编码预览、重开、导出�
     await button('编辑 C3').click();await page.getByLabel('本批候选值').getByText(/批次 Y 的项目 P 有多条记录/).waitFor();
     assert.equal(await page.getByRole('button',{name:'移除规则'}).count(),0);
     await page.getByLabel('匹配方式').selectOption('greater');await page.getByLabel('比较值').fill('6');await button('添加规则').click();
-    await button('保存模板').click();await page.getByText('已保存到本浏览器').waitFor();
-    await page.reload();await button('巡检数据源').click();const take=page.getByLabel('本次截取条数',{exact:true});await take.fill('4');await take.press('Tab');
+    await button('保存模板').click();await page.getByText('已保存到模板台账',{exact:true}).filter({visible:true}).first().waitFor();
+    await page.reload();await button('模板列表').click();
+    await page.getByRole('row').filter({hasText:'非标准.xlsx'}).first().getByRole('button',{name:'去填报',exact:true}).click();
+    const take=page.getByLabel('本次截取条数',{exact:true});await take.fill('4');await take.press('Tab');
     await page.getByText(/按巡检批次生成 2 列，未配置项目 1 条/).waitFor();await button('采用本次结果').click();
     const editor=await page.locator('iframe[title="在线报表"]').elementHandle();
     const frame=await editor.contentFrame();

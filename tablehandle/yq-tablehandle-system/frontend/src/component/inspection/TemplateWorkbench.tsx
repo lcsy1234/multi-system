@@ -235,8 +235,9 @@ export default function TemplateWorkbench({ online = false, section, onSection }
           if(pos.row>=first.row && pos.row<=last.row && pos.col>=first.col && pos.col<=last.col) continue;
           const text=sheet.rows[pos.row-1].cells.find(cell=>cell.address===address)?.text ?? '';
           const unique=[...new Set(detailRecords.map(record=>resolveBinding(field,record).value).filter(Boolean))].join('、');
-          const template=output.values[address] ?? text;
-          output.values[address]=template.includes('{') ? template.replace(/\{[^{}]+\}/g,()=>unique) : unique;
+          const dest = rule.mode === 'block' && pos.col > last.col ? colName(pos.col + output.sheet.widths.length - sheet.widths.length) + pos.row : address;
+          const template=output.values[dest] ?? text;
+          output.values[dest]=template.includes('{') ? template.replace(/\{[^{}]+\}/g,()=>unique) : unique;
           if(!unique) missing.push(`${sheet.name} ${address}`);
         }
         rendered.set(sheet.name,output.sheet);
@@ -299,7 +300,8 @@ export default function TemplateWorkbench({ online = false, section, onSection }
         const rendered=result.sheets[0],layout=layouts?.[view.name];
         if(layout){
           const first=coords(layout.start),last=coords(layout.end);
-          const columns=Array.from({length:last.col-first.col},(_,index)=>first.col+1+index).concat(Array.from({length:rendered.widths.length-view.widths.length},(_,index)=>view.widths.length+1+index));
+          const extra=rendered.widths.length-view.widths.length;
+          const columns=Array.from({length:last.col-first.col},(_,index)=>first.col+1+index).concat(Array.from({length:extra},(_,index)=>(layout.mode==='block'?last.col:view.widths.length)+1+index));
           setSample(columnConditionSample(view,rendered,values[view.name],layout.start,layout.end,columns));
         }else if(online && matrix){
           const columns=[2,...Object.entries(rendered.repeatedCells ?? {}).filter(([,anchor])=>anchor===`B${matrix.header}`).map(([address])=>coords(address).col)];
@@ -334,7 +336,7 @@ export default function TemplateWorkbench({ online = false, section, onSection }
     }
     if (online && Object.keys(backendLayouts).length) {
       const serverSource = backendFields.length === selection.meta.fields.length && selection.meta.id === 'ads_inspection_task_detail' ? selection : undefined;
-      original = await generateColumnWorkbook(request, draft.original, sheets, backendLayouts, backendFields, backendRecords, serverSource);
+      original = await generateColumnWorkbook(request, draft.original, sheets, backendLayouts, backendFields, backendRecords, serverSource, draft.conditions);
       const generatedSheets = await openSheets(original);
       result.sheets = result.sheets.map(sheet => backendLayouts[sheet.name] ? generatedSheets.find(generated => generated.name === sheet.name)! : sheet);
       for (const sheet of sheets) {
@@ -342,6 +344,13 @@ export default function TemplateWorkbench({ online = false, section, onSection }
         if (!rule) continue;
         const first = coords(rule.start), last = coords(rule.end);
         const added = generatedSheets.find(generated => generated.name === sheet.name)!.widths.length - sheet.widths.length;
+        if (rule.mode === 'block') {
+          values[sheet.name] = Object.fromEntries(Object.entries(values[sheet.name]).filter(([address]) => {
+            const {row,col}=coords(address);
+            return row<first.row || row>last.row || col<=first.col || col>last.col+added;
+          }));
+          continue;
+        }
         const shifted: Record<string,string> = {};
         for (const address of Object.keys(values[sheet.name])) {
           const point = coords(address);
@@ -353,6 +362,7 @@ export default function TemplateWorkbench({ online = false, section, onSection }
     }
     result.sheets=result.sheets.map((sheet,index)=>{
       const layout=online && backendLayouts[sheet.name];
+      if (layout && layout.mode==='block') return sheet;
       const insert=layout ? {after:coords(layout.end).col,extra:Math.max(0,sheet.widths.length-sheets[index].widths.length)} : undefined;
       return {...sheet,conditions:expandConditions(draft.conditions?.[sheet.name] ?? [],sheet,insert)};
     });
@@ -364,7 +374,7 @@ export default function TemplateWorkbench({ online = false, section, onSection }
     const name = `${draft.name.replace(/\.xlsx$/i, "")}-${code}.xlsx`;
     const columns=online ? sheets.flatMap(sheet=>{
       const rule=layouts?.[sheet.name];
-      const keys=rule ? [...new Set(rule.mode==='batch'?[rule.header,rule.item,rule.value]:[rule.header,...Object.values(rule.lines)])] : [];
+      const keys=rule ? [...new Set(rule.mode==='block'?Object.values(rule.blockBindings ?? {}):rule.mode==='batch'?[rule.header,rule.item,rule.value]:[rule.header,...Object.values(rule.lines)])] : [];
       return [...keys.map(key=>({title:`${sheet.name} · ${selection.meta.fields.find(field=>field.key===key)?.label ?? key}`,bound:key})),...Object.entries(draft.bindings?.[sheet.name] ?? {}).map(([address,bound])=>({title:`${sheet.name} ${address} · ${typeof bound==='string' ? selection.meta.fields.find(field=>field.key===bound)?.label ?? bound : '计算值'}`,bound}))];}) : [];
     const list=columns.length ? {columns:columns.map(item=>item.title),rows:(bounded ? detailRecords : selection.row ? [selection.row] : []).map(record=>columns.map(item=>resolveBinding(item.bound,record).value ?? ''))} : undefined;
     setReport({name,date:sourceDay(selection.row?.values[selection.meta.fields.findIndex(field=>field.key===executionField)]),code,sheets:result.sheets,values,missing:[...new Set(missing)],url,notes:result.notes,original:draft.original,list});
@@ -395,7 +405,7 @@ export default function TemplateWorkbench({ online = false, section, onSection }
     const mapped=bindings.find(([bound])=>targets.get(view.name)?.get(bound)===address)?.[1];
     let field=mapped;
     if(matrix && point.col>1) field=draft?.bindings?.[view.name]?.[matrixSlot(matrix,address) ?? ''] ?? mapped;
-    if(layout){const start=coords(layout.start),end=coords(layout.end);if(point.col>start.col && point.col<=end.col && point.row>=start.row && point.row<=end.row)field=point.row===start.row?layout.header:layout.mode==='batch'?layout.value:layout.lines[point.row];}
+    if(layout){const start=coords(layout.start),end=coords(layout.end);if(point.col>start.col && point.col<=end.col && point.row>=start.row && point.row<=end.row)field=layout.mode==='block'?layout.blockBindings?.[colName(start.col+1+(point.col-start.col-1)%(layout.blockWidth ?? 2))+point.row]:point.row===start.row?layout.header:layout.mode==='batch'?layout.value:layout.lines[point.row];}
     const detail=detailRows.get(view.name) ?? 0;
     const prefix=(matrix && matrixSlot(matrix,address)) || (detail && point.row>=detail && point.row<=(bands?.[view.name]?.end ?? detail)) ? '明细 · ' : '';
     return field ? prefix+(typeof field==='string'?sourceMeta?.fields.find(item=>item.key===field)?.label ?? field:'公式') : '';

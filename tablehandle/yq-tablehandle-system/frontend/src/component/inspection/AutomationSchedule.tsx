@@ -1,0 +1,174 @@
+import { useContext, useEffect, useState } from 'react';
+import { Alert, Button, Form, Input, InputNumber, Select, Space, Tabs, Tag } from 'antd';
+import { FETCH_URLS } from '../../config.url.tablehandle';
+import { RequestContext } from '../../service';
+import { loadTemplate, type ArchivePage } from '../../services/reportLedger';
+import type { TemplateDraft } from '../../services/templateStore';
+import { openSheets } from '../../utils/templateSheet';
+import { automationSheets, type RuleSheet } from '../../utils/automationSheets';
+import AutomationResults from './AutomationResults';
+import AutomationJobs from './AutomationJobs';
+
+const base = FETCH_URLS.automation;
+const factoryField = 'factory_code';
+type Principal = { name: string; manage: boolean; factories: string[] };
+type Field = { key: string; label: string };
+type Rules = { timeField: string; factories: string[]; splitFields: string[]; sheets: RuleSheet[]; filters: { key: string; value: string }[] };
+type Schedule = { enabled: boolean; scheduleVersion: number; nextAt: string; dailyTime: string; windowHours: number; rules: Rules };
+type Preview = {
+  from: string;
+  until: string;
+  matched: number;
+  groups: { dimensions: string[]; count: number }[];
+  coverage: Record<string, { Matched: number; Included: number; Invalid: number }>;
+  sample: string | null;
+};
+
+const dateTime = (value: string) => new Date(value).toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai', hour12: false });
+
+export default function AutomationSchedule() {
+  const request = useContext(RequestContext);
+  const [actor, setActor] = useState<Principal>();
+  const [templates, setTemplates] = useState<ArchivePage['items']>([]);
+  const [fields, setFields] = useState<Field[]>([]);
+  const [template, setTemplate] = useState<TemplateDraft>();
+  const [schedule, setSchedule] = useState<Schedule>();
+  const [sheets, setSheets] = useState<RuleSheet[]>([]);
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    let active = true;
+    void request<Principal>(`${base}/access`).then(principal => { if (active) setActor(principal); }, () => undefined);
+    return () => { active = false; };
+  }, [request]);
+  useEffect(() => {
+    if (!actor?.manage) return;
+    let active = true;
+    void Promise.all([
+      request<ArchivePage>(`${FETCH_URLS.templates}?page=1&pageSize=100`),
+      request<{ fields: Field[] }>('/api/inspections/meta', {}),
+    ]).then(([page, source]) => {
+      if (active) { setTemplates(page.items); setFields(source.fields); }
+    }, reason => { if (active) setError(String(reason.message ?? reason)); });
+    return () => { active = false; };
+  }, [actor, request]);
+
+  async function chooseTemplate(id: string) {
+    setBusy(true);
+    setError('');
+    setTemplate(undefined);
+    try {
+      const [draft, result] = await Promise.all([
+        loadTemplate(request, id), request<{ schedule: Schedule | null }>(`${base}/schedules/${encodeURIComponent(id)}`),
+      ]);
+      const views = await openSheets(draft.original);
+      setSheets(automationSheets(draft, views));
+      setSchedule(result.schedule ?? undefined);
+      setTemplate(draft);
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : String(reason));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return <section className="desk-panel" aria-label="自动巡检计划">
+    <h2>自动巡检计划</h2>
+    {error && <Alert type="error" showIcon message={error} />}
+    {!actor ? <Form layout="vertical" onFinish={({ token }) => {
+      setError('');
+      setBusy(true);
+      void request<Principal>(`${base}/session`, { token }).then(setActor, reason => setError(String(reason.message ?? reason))).finally(() => setBusy(false));
+    }}>
+      <Form.Item name="token" label="自动巡检访问密钥" rules={[{ required: true, message: '请输入访问密钥' }]}>
+        <Input.Password autoComplete="current-password" />
+      </Form.Item>
+      <Button type="primary" htmlType="submit" loading={busy}>登录自动巡检</Button>
+    </Form> : <>
+      <p>{actor.name} · 授权工厂 {actor.factories.join('、')}</p>
+      {actor.manage ? <Tabs items={[{ key: 'schedule', label: '计划配置', children: <>
+        <Form layout="vertical"><Form.Item label="选择已保存模板">
+          <Select aria-label="选择已保存模板" showSearch optionFilterProp="label" disabled={busy} onChange={(id: string) => void chooseTemplate(id)}
+            options={templates.map(row => ({ value: row.id, label: `${row.name} · V${row.version}` }))} />
+        </Form.Item></Form>
+        {template && <PlanForm key={template.id} actor={actor} draft={template} fields={fields} sheets={sheets} initial={schedule} />}
+        {template && <AutomationJobs key={template.id} templateId={template.id} />}
+      </> }, { key: 'results', label: '生成结果', children: <AutomationResults factories={actor.factories} /> }]} />
+        : <AutomationResults factories={actor.factories} />}
+    </>}
+  </section>;
+}
+
+function PlanForm({ actor, draft, fields, sheets, initial }: {
+  actor: Principal; draft: TemplateDraft; fields: Field[]; sheets: RuleSheet[]; initial?: Schedule;
+}) {
+  const request = useContext(RequestContext);
+  const [schedule, setSchedule] = useState(initial);
+  const [timeField, setTimeField] = useState(initial?.rules.timeField ?? 'first_exec_time');
+  const [dailyTime, setDailyTime] = useState(initial?.dailyTime ?? '08:00');
+  const [windowHours, setWindowHours] = useState<number | null>(initial?.windowHours ?? 24);
+  const [factories, setFactories] = useState(initial?.rules.factories ?? actor.factories);
+  const [splitFields, setSplitFields] = useState(initial?.rules.splitFields.filter(key => key !== factoryField) ?? []);
+  const [preview, setPreview] = useState<Preview>();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const filters = Object.entries(draft.defaults ?? {}).filter(([key, value]) => value && key !== timeField).map(([key, value]) => ({ key, value }));
+  const path = `${base}/schedules/${encodeURIComponent(draft.id)}`;
+  const ready = Boolean(draft.version && sheets.length && dailyTime && windowHours && factories.length && timeField);
+  async function act(action: 'preview' | 'publish' | 'disable') {
+    setBusy(true);
+    setError('');
+    try {
+      const rules = { timeField, factories, splitFields: [factoryField, ...splitFields], sheets, filters };
+      const input = { templateCode: draft.id, templateVersion: draft.version, scheduleVersion: schedule?.scheduleVersion ?? 0,
+        dailyTime, windowHours, enabled: action !== 'disable', rules };
+      if (action === 'preview') {
+        setPreview(await request<Preview>(`${base}/preview`, input));
+      } else {
+        await request(path, input, undefined, 'put');
+        setSchedule((await request<{ schedule: Schedule }>(path)).schedule);
+      }
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : String(reason));
+    } finally {
+      setBusy(false);
+    }
+  }
+  return <>
+    {!sheets.length && <Alert type="warning" showIcon message="请先在模板校对中配置并保存动态列或纵向明细区。" />}
+    {error && <Alert type="error" showIcon message={error} />}
+    <Form layout="vertical">
+      <Form.Item label="取数时间字段"><Select aria-label="取数时间字段" value={timeField} onChange={value => { setTimeField(value); setPreview(undefined); }}
+        options={fields.filter(field => field.key !== 'stat_date' && (field.key.endsWith('_time') || field.key.endsWith('_at')))
+          .map(field => ({ value: field.key, label: field.label }))} /></Form.Item>
+      <Space wrap>
+        <Form.Item label="每天触发时刻（北京时间）"><Input aria-label="每天触发时刻" type="time" step={60}
+          value={dailyTime} onChange={event => { setDailyTime(event.target.value); setPreview(undefined); }} /></Form.Item>
+        <Form.Item label="取触发前小时数"><InputNumber aria-label="取触发前小时数" min={1} precision={0} value={windowHours}
+          onChange={value => { setWindowHours(value); setPreview(undefined); }} /></Form.Item>
+      </Space>
+      <Form.Item label="覆盖工厂"><Select aria-label="覆盖工厂" mode="multiple" value={factories}
+        options={actor.factories.map(value => ({ value, label: value }))} onChange={values => { setFactories(values); setPreview(undefined); }} /></Form.Item>
+      <Form.Item label="附加拆表字段" extra="每张结果表固定属于一家工厂。可加选品项、产线等字段。">
+        <Select aria-label="附加拆表字段" mode="multiple" showSearch optionFilterProp="label" value={splitFields}
+          options={fields.filter(field => field.key !== factoryField && field.key !== 'sku_names')
+            .map(field => ({ value: field.key, label: field.key === 'sku_codes' ? '产品 SKU 编码（每个品项分别出表）' : field.label }))}
+          onChange={values => { setSplitFields(values); setPreview(undefined); }} /></Form.Item>
+      <p>模板默认筛选：{filters.length ? filters.map(item => `${draft.fieldLabels?.[item.key] ?? item.key} = ${item.value}`).join('、') : '未设置'}</p>
+      <Space wrap>
+        <Button loading={busy} disabled={!ready} onClick={() => void act('preview')}>预览下一次取数</Button>
+        <Button type="primary" aria-label="发布并启用" loading={busy} disabled={!ready || busy} onClick={() => void act('publish')}>发布并启用</Button>
+        {schedule?.enabled && <Button loading={busy} onClick={() => void act('disable')}>停用计划</Button>}
+      </Space>
+    </Form>
+    {schedule && <p role="status"><Tag color={schedule.enabled ? 'green' : 'default'}>{schedule.enabled ? '已启用' : '已停用'}</Tag>
+      计划版本 {schedule.scheduleVersion}{schedule.enabled && ` · 下次 ${dateTime(schedule.nextAt)}`}</p>}
+    {preview && <section aria-label="自动取数预览"><h3>取数预览</h3>
+      <p>{dateTime(preview.from)} 至 {dateTime(preview.until)}（不含结束时刻） · {preview.matched} 条记录 · {preview.groups.length} 张结果表</p>
+      <ul>{preview.groups.map(group => <li key={JSON.stringify(group.dimensions)}>{group.dimensions.join(' / ')} · {group.count} 条</li>)}</ul>
+      <ul>{Object.entries(preview.coverage).map(([factory, coverage]) => <li key={factory}>{factory} · {coverage.Matched === 0
+        ? '无匹配数据，待核实' : `命中 ${coverage.Matched}，入表 ${coverage.Included}，异常 ${coverage.Invalid}`}</li>)}</ul>
+      {preview.sample && <Button href={`data:application/vnd.openxmlformats-officedocument.spreadsheetml.sheet;base64,${preview.sample}`} download="巡检预览.xlsx">下载样表</Button>}
+    </section>}
+  </>;
+}

@@ -2,7 +2,9 @@ package tablehandle
 
 import (
 	"context"
+	"io"
 	"math"
+	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -25,10 +27,14 @@ type columnReportRequest struct {
 }
 
 type columnReportSheet struct {
-	Name   string            `json:"name"`
-	Rule   report.ColumnRule `json:"rule"`
-	Width  int               `json:"width"`
-	Height int               `json:"height"`
+	Name       string                   `json:"name"`
+	Rule       report.ColumnRule        `json:"rule"`
+	Detail     *report.DetailRule       `json:"detail,omitempty"`
+	Computed   map[string]string        `json:"computed,omitempty"`
+	Scalars    map[string]report.Scalar `json:"scalars,omitempty"`
+	Conditions []report.ReportCondition `json:"conditions,omitempty"`
+	Width      int                      `json:"width"`
+	Height     int                      `json:"height"`
 }
 
 type columnReportResponse struct {
@@ -36,12 +42,14 @@ type columnReportResponse struct {
 	Plans    map[string]report.ColumnPlan `json:"plans"`
 }
 
-func bindColumnReports(group *ghttp.RouterGroup, directory string, source func(string) inspectionReader) {
+func bindColumnReports(group *ghttp.RouterGroup, directory string, source inspectionSource) {
 	group.POST("/column-reports", jsonHandler(8<<20, "动态列表单生成参数无效", func(ctx context.Context, input *columnReportRequest) (*columnReportResponse, error) {
 		glog.Info(ctx, "生成动态列表单", "templateID", input.ID)
 		defer glog.Info(ctx, "结束动态列表单生成")
 		if input.Query != nil {
-			if err := loadColumnRecords(ctx, input, source); err != nil {
+			if err := source.snapshot(ctx, func(reader func(string) inspectionReader) error {
+				return loadColumnRecords(ctx, input, reader)
+			}); err != nil {
 				return nil, err
 			}
 		}
@@ -52,7 +60,7 @@ func bindColumnReports(group *ghttp.RouterGroup, directory string, source func(s
 func loadColumnRecords(ctx context.Context, input *columnReportRequest, source func(string) inspectionReader) error {
 	glog.Info(ctx, "读取动态列来源记录")
 	defer glog.Info(ctx, "结束读取动态列来源记录")
-	if input.Take < 1 || input.Take > 12000 {
+	if input.Take < 1 || input.Take > inspectionBatchCapacity {
 		return apiError{400, "本次截取条数无效"}
 	}
 	meta, err := source("meta")(ctx, &inspectionQuery{})
@@ -63,6 +71,11 @@ func loadColumnRecords(ctx context.Context, input *columnReportRequest, source f
 	if !ok {
 		return apiError{500, "来源字段读取失败"}
 	}
+	return readColumnRecords(ctx, input, source("query"), fields)
+}
+
+func readColumnRecords(ctx context.Context, input *columnReportRequest, read inspectionReader, fields []inspectionField) error {
+	glog.Debug(ctx, "分页读取报表来源行")
 	input.Fields = nil
 	for _, field := range fields {
 		input.Fields = append(input.Fields, field.Key)
@@ -72,7 +85,7 @@ func loadColumnRecords(ctx context.Context, input *columnReportRequest, source f
 	for len(input.Records) < input.Take {
 		query.Offset = len(input.Records)
 		query.Limit = min(100, input.Take-query.Offset)
-		page, err := source("query")(ctx, &query)
+		page, err := read(ctx, &query)
 		if err != nil {
 			return err
 		}
@@ -103,8 +116,7 @@ func loadColumnRecords(ctx context.Context, input *columnReportRequest, source f
 }
 
 func columnSourceValue(key, value string) string {
-	const dateFields = "|first_exec_time|stat_date|pkg_plan_start_time|pkg_push_time|pkg_almost_timeout_time|pkg_timeout_time|pkg_finish_time|task_created_at|task_updated_at|plan_start_time|push_time|almost_timeout_time|timeout_time|finish_time|last_finish_time|item_updated_at|abnormal_order_created_at|abnormal_order_updated_at|"
-	if !strings.Contains(dateFields, "|"+key+"|") || strings.Trim(value, "0123456789.") != "" {
+	if !strings.Contains(inspectionDateFields, "|"+key+"|") || strings.Trim(value, "0123456789.") != "" {
 		return value
 	}
 	serial, err := strconv.ParseFloat(value, 64)
@@ -119,11 +131,25 @@ func columnSourceValue(key, value string) string {
 	return date.Format("2006-01-02 15:04:05")
 }
 
+const inspectionDateFields = "|first_exec_time|stat_date|pkg_plan_start_time|pkg_push_time|pkg_almost_timeout_time|pkg_timeout_time|pkg_finish_time|task_created_at|task_updated_at|plan_start_time|push_time|almost_timeout_time|timeout_time|finish_time|last_finish_time|item_updated_at|abnormal_order_created_at|abnormal_order_updated_at|"
+
 func generateColumnReport(directory string, input *columnReportRequest) (*columnReportResponse, error) {
-	if !validID.MatchString(input.ID) || len(input.Sheets) == 0 || len(input.Sheets) > 32 || len(input.Fields) == 0 || len(input.Fields) > 500 || len(input.Records) == 0 || len(input.Records) > 12000 {
+	if !validID.MatchString(input.ID) {
+		return nil, apiError{400, "模板编号无效"}
+	}
+	original, err := os.Open(filepath.Join(directory, "up-"+input.ID+".xlsx"))
+	if err != nil {
+		return nil, apiError{400, "模板不存在或无法读取，请重新上传"}
+	}
+	defer original.Close()
+	return writeColumnReport(original, input)
+}
+
+func writeColumnReport(original io.Reader, input *columnReportRequest) (*columnReportResponse, error) {
+	if len(input.Sheets) == 0 || len(input.Sheets) > 32 || len(input.Fields) == 0 || len(input.Fields) > 500 || len(input.Records) == 0 || len(input.Records) > inspectionBatchCapacity {
 		return nil, apiError{400, "模板、工作表或记录数量无效"}
 	}
-	book, err := excelize.OpenFile(filepath.Join(directory, "up-"+input.ID+".xlsx"), openOptions)
+	book, err := excelize.OpenReader(original, openOptions)
 	if err != nil {
 		return nil, apiError{400, "模板不存在或无法读取，请重新上传"}
 	}
@@ -148,7 +174,7 @@ func generateColumnReport(directory string, input *columnReportRequest) (*column
 				return nil, apiError{400, "工作表列数与原件不符"}
 			}
 		}
-		plan, err := report.WriteColumnWorkbook(book, sheet.Name, sheet.Rule, input.Fields, input.Records, sheet.Width, sheet.Height)
+		plan, err := writeReportSheet(book, sheet, input.Fields, input.Records)
 		if err != nil {
 			return nil, apiError{400, err.Error()}
 		}
@@ -160,4 +186,39 @@ func generateColumnReport(directory string, input *columnReportRequest) (*column
 	}
 	result.Workbook = buffer.Bytes()
 	return result, nil
+}
+
+func writeReportSheet(book *excelize.File, sheet columnReportSheet, fields []string, records []map[string]string) (report.ColumnPlan, error) {
+	shift := report.ConditionShift{}
+	var plan report.ColumnPlan
+	fields, records, err := report.ExpandBindingExpressions(sheet.Computed, fields, records)
+	if err != nil {
+		return plan, err
+	}
+	if detail := sheet.Detail; detail != nil {
+		if sheet.Rule.Mode != "" || len(sheet.Scalars) > 0 {
+			return plan, apiError{400, "同一张工作表需选择一个布局"}
+		}
+		if err := report.WriteDetailWorkbook(book, sheet.Name, *detail, fields, records, sheet.Width, sheet.Height); err != nil {
+			return plan, err
+		}
+		shift.BandFrom, shift.BandUntil = detail.Start, detail.End
+		shift.ExtraRows = (len(records) - 1) * (detail.End - detail.Start + 1)
+	} else {
+		plan, err = report.WriteColumnWorkbook(book, sheet.Name, sheet.Rule, fields, records, sheet.Width, sheet.Height)
+		if err != nil {
+			return plan, err
+		}
+		first, _, _ := excelize.CellNameToCoordinates(sheet.Rule.Start)
+		shift.CopyColumn = first + 1
+		if sheet.Rule.Mode == "block" {
+			shift.ColumnBlockWidth = sheet.Rule.BlockWidth
+		}
+		shift.InsertAfter, _, _ = excelize.CellNameToCoordinates(sheet.Rule.End)
+		shift.ExtraColumns = plan.Width - sheet.Width
+		if err := report.WriteColumnScalars(book, sheet.Name, sheet.Rule, sheet.Scalars, fields, records, sheet.Width, sheet.Height, shift.ExtraColumns); err != nil {
+			return plan, err
+		}
+	}
+	return plan, report.WriteReportConditions(book, sheet.Name, sheet.Conditions, shift, sheet.Width, sheet.Height)
 }

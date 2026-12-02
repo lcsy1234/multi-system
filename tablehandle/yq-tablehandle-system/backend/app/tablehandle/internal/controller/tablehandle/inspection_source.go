@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/gogf/gf/v2/net/ghttp"
+	"github.com/gogf/gf/v2/os/glog"
 	_ "github.com/mattn/go-sqlite3"
 )
 
@@ -20,16 +21,42 @@ type inspectionField struct {
 	Label string `json:"label"`
 }
 type inspectionQuery struct {
-	Filters []struct{ Key, Value, Start, End string }
+	Filters []inspectionFilter
 	Keyword string
 	Keys    []string
 	Limit   int
 	Offset  int
+	scope   inspectionFactoryScope
+}
+
+type inspectionFilter struct{ Key, Value, Start, End string }
+
+type inspectionFactoryScope struct {
+	field  string
+	values []string
 }
 
 type inspectionReader func(context.Context, *inspectionQuery) (*map[string]any, error)
 
-func bindInspections(group *ghttp.RouterGroup) func(string) inspectionReader {
+type inspectionSource struct {
+	db  *sql.DB
+	err error
+}
+
+type inspectionQueries interface {
+	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+}
+
+func bindInspections(group *ghttp.RouterGroup) inspectionSource {
+	source := openInspectionSource()
+	for _, action := range []string{"meta", "choices", "query"} {
+		group.POST("/inspections/"+action, jsonHandler(32<<10, "巡检查询参数无效", source.reader(action)))
+	}
+	return source
+}
+
+func openInspectionSource() inspectionSource {
 	path := os.Getenv("TABLEHANDLE_INSPECTION_DB")
 	if path == "" {
 		home, _ := os.UserHomeDir()
@@ -37,7 +64,31 @@ func bindInspections(group *ghttp.RouterGroup) func(string) inspectionReader {
 	}
 	uri := url.URL{Scheme: "file", Path: path, RawQuery: "mode=ro"}
 	db, err := sql.Open("sqlite3", uri.String())
-	handle := func(action string) func(context.Context, *inspectionQuery) (*map[string]any, error) {
+	return inspectionSource{db: db, err: err}
+}
+
+func (source inspectionSource) reader(action string) inspectionReader {
+	return inspectionReaderFor(source.db, source.err)(action)
+}
+
+func (source inspectionSource) snapshot(ctx context.Context, visit func(func(string) inspectionReader) error) error {
+	glog.Debug(ctx, "读取巡检来源快照")
+	if source.err != nil {
+		return source.err
+	}
+	tx, err := source.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return apiError{503, "巡检来源快照不可用"}
+	}
+	defer tx.Rollback()
+	if err := visit(inspectionReaderFor(tx, nil)); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func inspectionReaderFor(db inspectionQueries, err error) func(string) inspectionReader {
+	return func(action string) inspectionReader {
 		return func(ctx context.Context, input *inspectionQuery) (*map[string]any, error) {
 			if err != nil {
 				return nil, err
@@ -112,6 +163,17 @@ func bindInspections(group *ghttp.RouterGroup) func(string) inspectionReader {
 			}
 			conditions := []string{"1=1"}
 			args := []any{}
+			if input.scope.field != "" {
+				if !allowed[input.scope.field] || len(input.scope.values) == 0 {
+					return nil, apiError{400, "工厂范围无效"}
+				}
+				parameters := make([]string, len(input.scope.values))
+				for index, value := range input.scope.values {
+					parameters[index] = "?"
+					args = append(args, value)
+				}
+				conditions = append(conditions, quoteField(input.scope.field)+" IN ("+strings.Join(parameters, ",")+")")
+			}
 			for _, filter := range input.Filters {
 				if !allowed[filter.Key] {
 					return nil, apiError{400, "未知筛选字段"}
@@ -143,7 +205,7 @@ func bindInspections(group *ghttp.RouterGroup) func(string) inspectionReader {
 			}
 			columns := []string{}
 			for _, field := range schema {
-				columns = append(columns, quoteField(field.Key))
+				columns = append(columns, "COALESCE("+quoteField(field.Key)+",'')")
 			}
 			if len(columns) == 0 {
 				return nil, errors.New("巡检表缺少字段")
@@ -188,9 +250,5 @@ func bindInspections(group *ghttp.RouterGroup) func(string) inspectionReader {
 			return &result, rows.Err()
 		}
 	}
-	for _, action := range []string{"meta", "choices", "query"} {
-		group.POST("/inspections/"+action, jsonHandler(32<<10, "巡检查询参数无效", handle(action)))
-	}
-	return func(action string) inspectionReader { return handle(action) }
 }
 func quoteField(key string) string { return `"` + strings.ReplaceAll(key, `"`, `""`) + `"` }

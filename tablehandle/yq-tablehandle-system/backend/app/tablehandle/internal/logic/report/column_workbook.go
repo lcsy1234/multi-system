@@ -12,6 +12,9 @@ import (
 var columnPlaceholder = regexp.MustCompile(`^\{[^{}]+\}$`)
 
 func WriteColumnWorkbook(book *excelize.File, sheet string, rule ColumnRule, fields []string, records []map[string]string, width, height int) (ColumnPlan, error) {
+	if rule.Mode == "block" {
+		return writeColumnRecordBlock(book, sheet, rule, fields, records, width, height)
+	}
 	plan, err := PlanColumns(rule, fields, records, width, height)
 	if err != nil {
 		return ColumnPlan{}, err
@@ -106,22 +109,26 @@ func WriteColumnWorkbook(book *excelize.File, sheet string, rule ColumnRule, fie
 		if err = book.SetColWidth(sheet, name, name, columnWidth); err != nil {
 			return ColumnPlan{}, err
 		}
-		for row := 1; row <= lastRow; row++ {
-			source, err := excelize.CoordinatesToCellName(firstCol+1, row)
-			if err != nil {
-				return ColumnPlan{}, err
-			}
-			destination, err := excelize.CoordinatesToCellName(column, row)
-			if err != nil {
-				return ColumnPlan{}, err
-			}
-			style, err := book.GetCellStyle(sheet, source)
-			if err != nil {
-				return ColumnPlan{}, err
-			}
-			if err = book.SetCellStyle(sheet, destination, destination, style); err != nil {
-				return ColumnPlan{}, err
-			}
+	}
+	for row := 1; extra > 0 && row <= lastRow; row++ {
+		source, err := excelize.CoordinatesToCellName(firstCol+1, row)
+		if err != nil {
+			return ColumnPlan{}, err
+		}
+		from, err := excelize.CoordinatesToCellName(lastCol+1, row)
+		if err != nil {
+			return ColumnPlan{}, err
+		}
+		to, err := excelize.CoordinatesToCellName(lastCol+extra, row)
+		if err != nil {
+			return ColumnPlan{}, err
+		}
+		style, err := book.GetCellStyle(sheet, source)
+		if err != nil {
+			return ColumnPlan{}, err
+		}
+		if err = book.SetCellStyle(sheet, from, to, style); err != nil {
+			return ColumnPlan{}, err
 		}
 	}
 	for address, value := range plan.Values {
