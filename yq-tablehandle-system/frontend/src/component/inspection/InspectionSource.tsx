@@ -6,7 +6,7 @@ import type { Moment } from 'moment';
 import {
   currentSource, selectInspectionFile,
   displayValue, executionField, isTimeField, periodBounds, reportRecordLimit,
-  inspectRecords,
+  inspectRecords, inspectionFilters, usesInspectionFile,
   readFilterChoices,
   type FilterChoice,
   type InspectionPeriod,
@@ -101,6 +101,7 @@ export default function InspectionSource({
             setResult(next);
             onSelection({
               meta: source, rows:next.rows, queryRow, loadRows,
+              query: usesInspectionFile() ? undefined : inspectionFilters(effectivePeriod,filterFields,values,keyword),
               row: next.count === 1 ? next.rows[0] : undefined,
               count: next.count,
             });

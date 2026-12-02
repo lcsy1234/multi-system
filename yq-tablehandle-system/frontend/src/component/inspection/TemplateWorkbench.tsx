@@ -1,4 +1,6 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useContext, useEffect, useMemo, useRef, useState } from "react";
+import { RequestContext } from '../../service';
+import { generateColumnWorkbook } from '../../services/columnReport';
 import { recommendationLabels } from "../../hooks/useBindingRecommendations";
 import { executionField, reportRecordLimit, sourceDay, type SourceMeta } from "../../services/inspectionStore";
 import { fillDynamicRows } from "../../utils/dynamicReport";
@@ -30,6 +32,7 @@ import ColumnLayoutSettings from './ColumnLayoutSettings';
 import {renderColumnLayout} from '../../utils/columnLayout';
 
 export default function TemplateWorkbench({ online = false }: { online?: boolean }) {
+  const request = useContext(RequestContext);
   const [chatOpen,setChatOpen] = useState(false);
   const [repeat,setRepeat] = useState(false);
   const [rowKey,setRowKey] = useState("");
@@ -244,7 +247,44 @@ export default function TemplateWorkbench({ online = false }: { online?: boolean
     if ((matrixMode || detailMode) && !all.count) result.notes.push('无匹配明细');
     if(online && bounded) result.notes.push(`命中 ${selection.count} 条，本次截取前 ${target} 条。`);
     else if (matrixMode && all.count > reportRecordLimit) result.notes.push(`动态列命中 ${all.count} 条，本次仅填入前 ${reportRecordLimit} 条。`);
-    const blob = await exportWorkbook(draft.original, result.sheets, values);
+    let original = draft.original;
+    const backendLayouts = {...layouts};
+    const backendFields = [...selection.meta.fields];
+    const backendRecords = detailRecords.map(record => ({...record, values: [...record.values]}));
+    for (const sheet of sheets) {
+      const matrix = matrices.get(sheet.name);
+      if (!matrix || backendLayouts[sheet.name]) continue;
+      const bindings = draft.bindings?.[sheet.name] ?? {};
+      const fieldFor = (address: string, binding: import('../../services/templateStore').CellBinding | undefined) => {
+        if (typeof binding === 'string') return binding;
+        let key = `__template_${sheet.name}_${address}`;
+        while (backendFields.some(field => field.key === key)) key += '_';
+        backendFields.push({key, label: address});
+        backendRecords.forEach((record, index) => record.values.push(binding ? resolveBinding(binding, detailRecords[index]).value ?? '' : ''));
+        return key;
+      };
+      backendLayouts[sheet.name] = {
+        mode: 'record', start: `A${matrix.header}`, end: `${colName(matrix.times.length + 1)}${Math.max(...matrix.lines.keys())}`,
+        header: fieldFor(matrix.times[0], matrix.times.map(address => bindings[address]).find(Boolean)), item: '', value: '',
+        lines: Object.fromEntries([...matrix.lines.keys()].map(row => [row, fieldFor(`A${row}`, bindings[`A${row}`] ?? bindings[`B${row}`])])),
+      };
+    }
+    if (online && Object.keys(backendLayouts).length) {
+      const serverSource = backendFields.length === selection.meta.fields.length && selection.meta.id === 'ads_inspection_task_detail' ? selection : undefined;
+      original = await generateColumnWorkbook(request, draft.original, sheets, backendLayouts, backendFields, backendRecords, serverSource);
+      const generatedSheets = await openSheets(original);
+      result.sheets = result.sheets.map(sheet => backendLayouts[sheet.name] ? generatedSheets.find(generated => generated.name === sheet.name)! : sheet);
+      for (const sheet of sheets) {
+        const rule = backendLayouts[sheet.name];
+        if (!rule) continue;
+        const first = coords(rule.start), last = coords(rule.end);
+        for (const address of Object.keys(values[sheet.name])) {
+          const point = coords(address);
+          if (point.row >= first.row && point.row <= last.row && ((matrices.has(sheet.name) && point.col > first.col) || (point.col > first.col && point.col <= last.col) || point.col > sheet.widths.length)) delete values[sheet.name][address];
+        }
+      }
+    }
+    const blob = await exportWorkbook(original, result.sheets, values);
     const url = URL.createObjectURL(blob);
     const code=selection.row?.code ?? "筛选结果";
     const name = `${draft.name.replace(/\.xlsx$/i, "")}-${code}.xlsx`;

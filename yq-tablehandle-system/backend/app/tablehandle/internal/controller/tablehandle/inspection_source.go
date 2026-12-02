@@ -27,7 +27,9 @@ type inspectionQuery struct {
 	Offset  int
 }
 
-func bindInspections(group *ghttp.RouterGroup) {
+type inspectionReader func(context.Context, *inspectionQuery) (*map[string]any, error)
+
+func bindInspections(group *ghttp.RouterGroup) func(string) inspectionReader {
 	path := os.Getenv("TABLEHANDLE_INSPECTION_DB")
 	if path == "" {
 		home, _ := os.UserHomeDir()
@@ -189,5 +191,6 @@ func bindInspections(group *ghttp.RouterGroup) {
 	for _, action := range []string{"meta", "choices", "query"} {
 		group.POST("/inspections/"+action, jsonHandler(32<<10, "巡检查询参数无效", handle(action)))
 	}
+	return func(action string) inspectionReader { return handle(action) }
 }
 func quoteField(key string) string { return `"` + strings.ReplaceAll(key, `"`, `""`) + `"` }

@@ -1,6 +1,7 @@
 import type { SourceMeta, InspectionRecord } from "../services/inspectionStore";
 
 export type SourceSelection = {
+  query?: ReturnType<typeof import('../services/inspectionStore').inspectionFilters>;
   meta: SourceMeta;
   row?: InspectionRecord;
   count: number;

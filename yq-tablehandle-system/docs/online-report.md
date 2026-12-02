@@ -1,5 +1,7 @@
 # 在线表格填报
 
+在线动态列的正式生成现已接入 Go + Excelize：按记录/批次计算列位置并写入 XLSX，原有前端预览继续保留。数据库直接字段绑定可由后端按筛选条件取数；计算字段与本机文件来源仍提交记录。迁移范围、E2E 证据及打印边界见 [Go + Excelize 迁移记录](excelize-migration-progress.md)。
+
 范围来自[工厂智能填报需求](https://k11pnjpvz1.feishu.cn/wiki/RD2jwuJ6xix9TJk1JB8ckIetnOh)，开发流程参考[项目工作流](https://k11pnjpvz1.feishu.cn/docx/J61PdCDw7oq5yrxh5bhc9qLyndf)。本期不含审批、周期调度和发布。
 
 ## 上传新模板

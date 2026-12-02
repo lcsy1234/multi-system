@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { join } from 'node:path';
+import { mkdir } from 'node:fs/promises';
 import { chromium } from 'playwright-core';
 import ExcelJS from '../workbook-engine/node_modules/exceljs/excel.js';
 
@@ -60,11 +61,26 @@ for (const [name, slot, key, row, column, merges] of examples) {
       assert.ok(await generate.isDisabled());
       await filter.fill(record.code);
       await page.getByText(/命中 1 条。/).first().waitFor();
+      const backendGeneration = name.includes('动态列') ? page.waitForResponse(response => response.url().endsWith('/api/column-reports')) : undefined;
       await generate.click();
+      if (backendGeneration) {
+        const response = await backendGeneration;
+        assert.equal(response.status(), 200, await response.text());
+        const generated = await response.json();
+        const workbook = new ExcelJS.Workbook();
+        await workbook.xlsx.load(Buffer.from(generated.workbook, 'base64'));
+        assert.equal(String(workbook.worksheets[0].getCell(row+1,column+1).value),record.values[field]);
+        assert.equal(workbook.worksheets[0].model.merges.length,merges);
+      }
       const ledger=page.locator('details').filter({has:page.getByText('核对回填明细（1 条）',{exact:true})});
       await ledger.locator('summary').click();assert.ok((await ledger.locator('tbody').innerText()).includes(record.values[field]));
       await page.getByRole('button',{name:'保存在线报表'}).click();
       await page.getByText('在线报表已保存到本机。').waitFor();
+      if (process.env.E2E_ARTIFACT_DIR && name.includes('动态列')) {
+        await mkdir(process.env.E2E_ARTIFACT_DIR, {recursive:true});
+        await page.locator('iframe[title="在线报表"]').scrollIntoViewIfNeeded();
+        await page.screenshot({path:join(process.env.E2E_ARTIFACT_DIR,'excelize-dynamic-columns.png')});
+      }
       const saved = await page.evaluate(async () => {
         const {latestWorkbook} = await import('/src/services/onlineSnapshot.ts');
         return (await latestWorkbook()).snapshot;
