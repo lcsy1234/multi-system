@@ -1,3 +1,5 @@
+import type { ColumnLayout } from '../types/columnLayout';
+
 export type CellBinding = string | { formula: string };
 export type TemplateDraft = {
   id: string;
@@ -10,6 +12,7 @@ export type TemplateDraft = {
   repeats?: Record<string, Record<string, {key:string; value:string}>>;
   filterFields?: string[];
   detailBands?: Record<string,{start:number;end:number}>;
+  columnLayouts?: Record<string,ColumnLayout>;
 };
 
 async function database(): Promise<IDBDatabase> {

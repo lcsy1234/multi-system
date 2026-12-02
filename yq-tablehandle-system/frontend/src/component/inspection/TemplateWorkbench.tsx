@@ -24,7 +24,10 @@ import type { SourceSelection } from "../../types/sourceSelection";
 import InspectionSource from "./InspectionSource";
 import MappingSuggestions from './MappingSuggestions';
 import DetailBandSettings from './DetailBandSettings';
+import {recordPrefix} from '../../utils/recordPrefix';
 import OnlineWorkbook from './OnlineWorkbook';
+import ColumnLayoutSettings from './ColumnLayoutSettings';
+import {renderColumnLayout} from '../../utils/columnLayout';
 
 export default function TemplateWorkbench({ online = false }: { online?: boolean }) {
   const [chatOpen,setChatOpen] = useState(false);
@@ -45,9 +48,11 @@ export default function TemplateWorkbench({ online = false }: { online?: boolean
   const [library, setLibrary] = useState<{ id: string; name: string }[]>([]);
   const [draft, setDraft] = useState<TemplateDraft>();
   const [generating, setGenerating] = useState(false);
+  const [take,setTake]=useState<number|null>(reportRecordLimit);
+  const [configuringColumns,setConfiguringColumns]=useState(false);
   const [reportError, setReportError] = useState("");
   const resultPanel = useRef<HTMLElement>(null);
-  useEffect(() => { setReport(undefined); setReportError(""); }, [selection, draft]);
+  useEffect(() => { setReport(undefined); setReportError(""); }, [selection, draft,take]);
   useEffect(() => { if (report) resultPanel.current?.scrollIntoView({ block: "start" }); }, [report]);
   const [sheets, setSheets] = useState<SheetView[]>([]);
   const [previewFile,setPreviewFile]=useState<Blob>();
@@ -103,11 +108,12 @@ export default function TemplateWorkbench({ online = false }: { online?: boolean
     return true;
   }
   const view = sheets[index];
-  const matrices = useMemo(() => new Map(sheets.map(sheet => [sheet.name, inspectionMatrix(sheet, draft?.edits[sheet.name])])), [sheets, draft?.edits]);
+  const layouts=online ? draft?.columnLayouts : undefined;
+  const matrices = useMemo(() => new Map(sheets.map(sheet => [sheet.name, layouts?.[sheet.name] ? undefined : inspectionMatrix(sheet, draft?.edits[sheet.name])])), [sheets, draft?.edits,layouts]);
   const matrix = view && matrices.get(view.name);
-  const matrixMode = [...matrices.values()].some(Boolean);
+  const matrixMode = [...matrices.values()].some(Boolean) || !!Object.keys(layouts ?? {}).length;
   const bands=online ? draft?.detailBands : undefined;
-  const detailRows = useMemo(() => new Map(sheets.map(sheet => [sheet.name, matrices.get(sheet.name) ? 0 : bands?.[sheet.name]?.start ?? detailRowNumber(sheet,draft?.edits[sheet.name])])),[sheets,matrices,draft?.edits,bands]);
+  const detailRows = useMemo(() => new Map(sheets.map(sheet => [sheet.name, layouts?.[sheet.name] || matrices.get(sheet.name) ? 0 : bands?.[sheet.name]?.start ?? detailRowNumber(sheet,draft?.edits[sheet.name])])),[sheets,matrices,draft?.edits,bands,layouts]);
   const detailMode = [...detailRows.values()].some(Boolean);
   const fieldLabels = useMemo(() => view ? recommendationLabels(view,draft?.edits[view.name]) : {}, [view,draft?.edits]);
   const destination=edit && view && bindingTargets(view,[edit.address],draft?.edits[view.name]).get(edit.address);
@@ -159,29 +165,44 @@ export default function TemplateWorkbench({ online = false }: { online?: boolean
     if (!selection || !draft || generationBlocker) return;
     setReport(undefined);
     const bounded = matrixMode || dynamic || detailMode;
-    const batch = bounded && Math.min(selection.count,reportRecordLimit) > selection.rows.length ? await selection.loadRows(reportRecordLimit) : selection;
-    const all = {...batch, rows:batch.rows.slice(0,reportRecordLimit)};
-    if (bounded && all.rows.length !== Math.min(all.count, reportRecordLimit)) throw Error('筛选结果未读取完整，请重试。');
-    const detailRecords = [...all.rows];
+    const target=online && bounded ? Math.min(selection.count,take ?? 0) : detailMode ? selection.count : Math.min(selection.count,reportRecordLimit);
     if (detailMode) {
       for (const sheet of sheets) {
         const band=bands?.[sheet.name];
         const first=detailRows.get(sheet.name);
         if(online && first && !band && sheet.rows.slice(first).some(row=>row.cells.some(cell=>/\{明细(?:[.．][^{}]+|变量)\}/u.test(draft.edits[sheet.name]?.[cell.address] ?? cell.text)))) throw Error(`${sheet.name}：多个行含明细变量，请在「绑定变量」指定一条记录的完整明细区`);
-        if (detailRows.get(sheet.name) && (sheet.rows.length + Math.max(0, all.count-1)*(band ? band.end-band.start+1 : 1))*sheet.widths.length > 12000) throw Error('明细展开后超过工作表容量，请缩小筛选范围');
-      }
-      while (detailRecords.length < all.count) {
-        const size = Math.min(reportRecordLimit, all.count-detailRecords.length);
-        const page = await selection.loadRows(size,detailRecords.length);
-        if (page.count !== all.count || page.rows.length !== size) throw Error('筛选结果有变化或未读取完整，请重新生成。');
-        detailRecords.push(...page.rows);
+        if (detailRows.get(sheet.name) && (sheet.rows.length + Math.max(0,target-1)*(band ? band.end-band.start+1 : 1))*sheet.widths.length > 12000) throw Error('明细展开后超过工作表容量，请减少截取条数');
       }
     }
-    const results = sheets.map(sheet => matrices.get(sheet.name) || detailRows.get(sheet.name) ? {values:{...draft.edits[sheet.name]}, missing:[] as string[]} : filled(sheet));
+    const prefix=bounded ? await recordPrefix(selection,target,selection.loadRows) : selection;
+    const detailRecords=prefix.rows;
+    const all=online ? prefix : {count:selection.count,rows:prefix.rows.slice(0,reportRecordLimit)};
+    const results = sheets.map(sheet => layouts?.[sheet.name] || matrices.get(sheet.name) || detailRows.get(sheet.name) ? {values:{...draft.edits[sheet.name]}, missing:[] as string[]} : filled(sheet));
     const values = Object.fromEntries(sheets.map((sheet, pos) => [sheet.name, results[pos].values]));
     const missing = results.flatMap(result => result.missing);
     const rendered = new Map<string,SheetView>();
+    const columnNotes:string[]=[];
     for(const sheet of sheets) {
+      const rule=layouts?.[sheet.name];
+      if(rule) {
+        const output=renderColumnLayout(sheet,rule,selection.meta.fields,detailRecords,draft.edits[sheet.name]);
+        values[sheet.name]=output.values;
+        const first=coords(rule.start),last=coords(rule.end);
+        for(const [bound,field] of Object.entries(draft.bindings?.[sheet.name] ?? {})) {
+          const address=targets.get(sheet.name)?.get(bound);
+          if(!address) continue;
+          const pos=coords(address);
+          if(pos.row>=first.row && pos.row<=last.row && pos.col>=first.col && pos.col<=last.col) continue;
+          const text=sheet.rows[pos.row-1].cells.find(cell=>cell.address===address)?.text ?? '';
+          const unique=[...new Set(detailRecords.map(record=>resolveBinding(field,record).value).filter(Boolean))].join('、');
+          const template=output.values[address] ?? text;
+          output.values[address]=template.includes('{') ? template.replace(/\{[^{}]+\}/g,()=>unique) : unique;
+          if(!unique) missing.push(`${sheet.name} ${address}`);
+        }
+        rendered.set(sheet.name,output.sheet);
+        columnNotes.push(`${sheet.name}：${rule.mode==='batch'?'按巡检批次':'按记录'}生成 ${output.columns.length} 列，未配置项目 ${output.skipped} 条，空值 ${output.empty} 格。`);
+        continue;
+      }
       const prototype = detailRows.get(sheet.name);
       if (prototype) {
         const fields = new Map<string,import('../../services/templateStore').CellBinding>();
@@ -217,15 +238,20 @@ export default function TemplateWorkbench({ online = false }: { online?: boolean
         missing.push(`${sheet.name} ${slot.address}（未绑定来源字段）`);
       }
     }
-    const result=await fillDynamicRows(sheets.filter(sheet=>!rendered.has(sheet.name)),draft,{...selection,...all},targets,values,missing,resolveBinding);
+    const result=await fillDynamicRows(sheets.filter(sheet=>!rendered.has(sheet.name)),draft,{...selection,...all},targets,values,missing,resolveBinding,online ? take ?? reportRecordLimit : reportRecordLimit);
     result.sheets = sheets.map(sheet => rendered.get(sheet.name) ?? result.sheets.find(item=>item.name===sheet.name)!);
+    result.notes.push(...columnNotes);
     if ((matrixMode || detailMode) && !all.count) result.notes.push('无匹配明细');
-    if (matrixMode && all.count > reportRecordLimit) result.notes.push(`动态列命中 ${all.count} 条，本次仅填入前 ${reportRecordLimit} 条。`);
+    if(online && bounded) result.notes.push(`命中 ${selection.count} 条，本次截取前 ${target} 条。`);
+    else if (matrixMode && all.count > reportRecordLimit) result.notes.push(`动态列命中 ${all.count} 条，本次仅填入前 ${reportRecordLimit} 条。`);
     const blob = await exportWorkbook(draft.original, result.sheets, values);
     const url = URL.createObjectURL(blob);
     const code=selection.row?.code ?? "筛选结果";
     const name = `${draft.name.replace(/\.xlsx$/i, "")}-${code}.xlsx`;
-    const columns=online ? sheets.flatMap(sheet=>Object.entries(draft.bindings?.[sheet.name] ?? {}).map(([address,bound])=>({title:`${sheet.name} ${address} · ${typeof bound==='string' ? selection.meta.fields.find(field=>field.key===bound)?.label ?? bound : '计算值'}`,bound}))) : [];
+    const columns=online ? sheets.flatMap(sheet=>{
+      const rule=layouts?.[sheet.name];
+      const keys=rule ? [...new Set(rule.mode==='batch'?[rule.header,rule.item,rule.value]:[rule.header,...Object.values(rule.lines)])] : [];
+      return [...keys.map(key=>({title:`${sheet.name} · ${selection.meta.fields.find(field=>field.key===key)?.label ?? key}`,bound:key})),...Object.entries(draft.bindings?.[sheet.name] ?? {}).map(([address,bound])=>({title:`${sheet.name} ${address} · ${typeof bound==='string' ? selection.meta.fields.find(field=>field.key===bound)?.label ?? bound : '计算值'}`,bound}))];}) : [];
     const list=columns.length ? {columns:columns.map(item=>item.title),rows:(bounded ? detailRecords : selection.row ? [selection.row] : []).map(record=>columns.map(item=>resolveBinding(item.bound,record).value ?? ''))} : undefined;
     setReport({name,date:sourceDay(selection.row?.values[selection.meta.fields.findIndex(field=>field.key===executionField)]),code,sheets:result.sheets,values,missing:[...new Set(missing)],url,notes:result.notes,original:draft.original,list});
     setReportIndex(index);
@@ -236,8 +262,9 @@ export default function TemplateWorkbench({ online = false }: { online?: boolean
     : dirty ? "模板或筛选项有未保存的修改，请先点「保存模板」。"
     : !selection ? "请检查巡检数据源连接，并等待筛选完成。"
     : online && !selection.count ? '没有符合筛选条件的记录，请调整筛选条件。'
-    : online && (matrixMode || dynamic) && selection.count > reportRecordLimit ? `匹配 ${selection.count} 条，动态列最多 ${reportRecordLimit} 条，请缩小筛选范围后再填报。`
-    : matrixMode && sheets.some(sheet=>matrices.get(sheet.name) && (Math.min(selection.count,reportRecordLimit)+1)*sheet.rows.length>12000) ? '当前模板容量不足，请缩小筛选范围。'
+    : online && (matrixMode || dynamic || detailMode) && (!Number.isSafeInteger(take) || (take ?? 0)<1) ? '请输入正整数截取条数。'
+    : online && dynamic && Math.min(selection.count,take ?? 0)>12000 ? '超过工作表容量，请减少截取条数。'
+    : matrixMode && sheets.some(sheet=>matrices.get(sheet.name) && (Math.min(selection.count,online ? take ?? 0 : reportRecordLimit)+1)*sheet.rows.length>12000) ? '超过工作表容量，请减少截取条数。'
     : dynamic || matrixMode || detailMode ? "" : !selection.row && selection.count > 1 ? `命中 ${selection.count} 条记录，请在预览记录下点「选用这条记录」。` : !selection.row ? "未命中巡检记录，无法生成 Excel。" : "";
   return (
     <div className={chatOpen ? styles.withChat : undefined}>
@@ -326,7 +353,9 @@ export default function TemplateWorkbench({ online = false }: { online?: boolean
               {showBindings ? "收起绑定变量" : "绑定变量"}
             </Button>
             {showBindings && <section aria-label="绑定变量预览" className={styles.horizontalScroll}>
-              {online && !matrix && <DetailBandSettings key={`${draft.id}:${view.name}`} maximum={view.rows.length} initial={bands?.[view.name]} onChange={band=>{
+              {online && sourceMeta && <><p>{layouts?.[view.name] ? `已确认：${layouts[view.name].mode==='batch'?'一次巡检一列':'一条记录一列'}，区域 ${layouts[view.name].start}:${layouts[view.name].end}` : matrix ? '已识别标准动态列：一条记录一列。' : '非标准动态列模板：请框选区域并确认一列代表什么。'}</p><Button onClick={()=>setConfiguringColumns(true)}>配置动态列</Button> {layouts?.[view.name] && <Button onClick={()=>{const next={...layouts};delete next[view.name];setDraft({...draft,columnLayouts:next});setDirty(true);}}>恢复自动识别</Button>}
+              {configuringColumns && <ColumnLayoutSettings sheet={view} fields={sourceMeta.fields} records={selection?.rows.slice(0,take ?? 0) ?? []} edits={draft.edits[view.name] ?? {}} initial={layouts?.[view.name]} onClose={()=>setConfiguringColumns(false)} onApply={rule=>{setDraft({...draft,columnLayouts:{...layouts,[view.name]:rule}});setDirty(true);setConfiguringColumns(false);setNotice('动态列预览已确认，请保存模板。');}}/>}</>}
+              {online && !matrix && !layouts?.[view.name] && <DetailBandSettings key={`${draft.id}:${view.name}`} maximum={view.rows.length} initial={bands?.[view.name]} onChange={band=>{
                 const detailBands={...draft.detailBands}; if(band) detailBands[view.name]=band; else delete detailBands[view.name];
                 setDraft({...draft,detailBands});setDirty(true);
               }}/>}
@@ -337,9 +366,9 @@ export default function TemplateWorkbench({ online = false }: { online?: boolean
                   .map(([address,labels]) => [address,labels.join(' / ')]))}
                 onAccept={accepted => {setDraft({...draft,bindings:{...draft.bindings,[view.name]:{...accepted,...draft.bindings?.[view.name]}}}); setDirty(true);}} />}
               <h3>{view.name} · 已绑定 {bindings.length} 个单元格</h3>
-              {matrix && <p>表头只控制显示，不自动筛选。请在巡检数据源选择 ADS 筛选字段。第一列保留项目名称，每条匹配记录向右填一列，最多 {reportRecordLimit} 条。</p>}
+              {matrix && <p>第一列保留项目名称，每条记录向右填一列。{online ? '填报数量由「本次截取条数」决定。' : `最多 ${reportRecordLimit} 条。`}</p>}
               <p>在数据源设置筛选条件，在模板中手动绑定来源字段。未绑定的变量留空。</p>
-              {!bindings.length ? <p>当前工作表还没有已确认的绑定。点击草稿单元格，选择来源字段后点「确认字段绑定」。</p> : <>
+              {layouts?.[view.name] ? <p>选区内按已确认的动态列规则填报；修改行与字段的对应关系请点「配置动态列」。</p> : !bindings.length ? <p>当前工作表还没有已确认的绑定。点击草稿单元格，选择来源字段后点「确认字段绑定」。</p> : <>
                 <p>{!selection ? "等待后端返回巡检记录。" :
                   `${selection.meta.name} · ${detailRows.get(view.name) ? `命中 ${selection.count} 条，按对应字段逐行填入。` : matrix ? `命中 ${selection.count} 条，每条记录按执行时间展开一列。` : selection.row ? `任务 ${selection.row.code}` : selection.count ? `命中 ${selection.count} 条，请用筛选条件缩小范围到一条再预览取值。` : "未找到记录，请核对。"}`}</p>
               </>}
@@ -418,7 +447,7 @@ export default function TemplateWorkbench({ online = false }: { online?: boolean
                     {binding === "=formula" && <FormulaEditor key={`${draft.id}:${view.name}:${edit.address}`} cache={formulaRecommendations.current} fieldLabel={fieldLabels[edit.address]?.join(" / ") || templateFieldName(view,edit.address,edit.text,draft.edits[view.name],true)} formula={formula} setFormula={setFormula} fields={sourceMeta.fields} preview={formulaPreview} />}
                     {matrix ? <p>明细区按行绑定来源，每条记录占一列；绑定不改变筛选条件。</p> : <label><input type="checkbox" checked={repeat} onChange={event=>setRepeat(event.target.checked)} />按筛选记录向右填充</label>}
                     {!matrix && repeat && <div>
-                      <p>每条记录占一列，含起始格最多 {reportRecordLimit} 列。保留其他业务列，后续记录在右侧延伸。</p>
+                      <p>每条记录占一列。{online ? '按本次截取条数填充。' : `含起始格最多 ${reportRecordLimit} 列。`}保留其他业务列，后续记录在右侧延伸。</p>
                       <label>本行筛选字段 <select value={rowKey} onChange={event=>setRowKey(event.target.value)}>
                         <option value="">使用报表筛选条件</option>
                         {sourceMeta.fields.map(field=><option key={field.key} value={field.key}>{field.label}</option>)}
@@ -469,7 +498,7 @@ export default function TemplateWorkbench({ online = false }: { online?: boolean
       </fieldset>
       <p role="status">{busy ? "正在读取或保存模板…" : notice}</p>
       </section>
-      <fieldset className="desk-panel" disabled={busy || generating}><InspectionSource detailMode={detailMode} matrixMode={matrixMode} onSource={setSourceMeta} onSelection={setSelection} previewBindings={previewBindings} filterFields={filterFields} templateId={draft?.id}
+      <fieldset className="desk-panel" disabled={busy || generating}><InspectionSource take={take} onTake={online && (detailMode || matrixMode || dynamic) ? setTake : undefined} detailMode={detailMode} matrixMode={matrixMode} onSource={setSourceMeta} onSelection={setSelection} previewBindings={previewBindings} filterFields={filterFields} templateId={draft?.id}
         onFiltersChange={filterFields => {
           if (!draft) return;
           setDraft({ ...draft, filterFields });

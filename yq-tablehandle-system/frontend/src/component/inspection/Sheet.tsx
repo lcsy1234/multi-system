@@ -13,6 +13,7 @@ export default function Sheet({
   allowFormulaEdit,
   canEdit,
   label = onEdit ? "模板草稿" : "原件",
+  isSelected,
 }: {
   view: SheetView;
   edits?: Record<string, string>;
@@ -23,6 +24,7 @@ export default function Sheet({
   renderEditor?: (address: string, originalText: string) => ReactNode;
   canEdit?: (address: string, originalText: string) => boolean;
   label?: string;
+  isSelected?: (address:string)=>boolean;
 }) {
   const extension = useMemo(() => {
     const measure = document.createElement("canvas").getContext("2d");
@@ -72,6 +74,7 @@ export default function Sheet({
                       onClick={editable && !editor ? () => onEdit(cell.address, edits?.[cell.address] ?? (cell.formulaText ? "="+cell.formulaText : text)) : undefined}
                       style={{
                         ...cell.style,
+                        ...(isSelected?.(cell.address) ? {boxShadow:'inset 0 0 0 2px #1677ff'} : {}),
                         overflow: spill || editor || note ? "visible" : "hidden",
                       }}
                       rowSpan={cell.rowSpan}

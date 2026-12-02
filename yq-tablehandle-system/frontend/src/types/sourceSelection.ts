@@ -6,5 +6,5 @@ export type SourceSelection = {
   count: number;
   rows: InspectionRecord[];
   loadRows: (limit:number,offset?:number) => Promise<{rows:InspectionRecord[];count:number}>;
-  queryRow: (key:string,value:string) => Promise<{rows:InspectionRecord[];count:number}>;
+  queryRow: (key:string,value:string,limit?:number,offset?:number) => Promise<{rows:InspectionRecord[];count:number}>;
 };

@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { filePreview } from "../../services/inspectionFile";
 import styles from "./InspectionSource.module.less";
-import { AutoComplete, Button, DatePicker, Input, Select } from "antd";
+import { AutoComplete, Button, DatePicker, Input, InputNumber, Select } from "antd";
 import type { Moment } from 'moment';
 import {
   currentSource, selectInspectionFile,
@@ -26,12 +26,14 @@ function periodOptions() {
 }
 
 export default function InspectionSource({
-  onSelection, onSource, matrixMode, detailMode,
+  onSelection, onSource, matrixMode, detailMode, take, onTake,
   previewBindings, filterFields, onFiltersChange, templateId,
 }: {
   onSource: (source:SourceMeta)=>void;
   matrixMode: boolean;
   detailMode: boolean;
+  take?:number|null;
+  onTake?:(value:number|null)=>void;
   onSelection: (selection?: SourceSelection) => void;
   previewBindings: { key: string; field: string; location: string }[];
   filterFields: string[];
@@ -83,7 +85,7 @@ export default function InspectionSource({
   const incompleteRange = period === '自定义' && !range;
   const effectivePeriod = period === '自定义' ? range ?? '不限' : period;
   const loadRows = (limit:number,offset=0) => inspectRecords(effectivePeriod,filterFields,values,undefined,keyword,undefined,limit,offset);
-  const queryRow = (key:string,value:string) => inspectRecords(effectivePeriod,filterFields,values,undefined,keyword,{key,value},reportRecordLimit);
+  const queryRow = (key:string,value:string,limit=reportRecordLimit,offset=0) => inspectRecords(effectivePeriod,filterFields,values,undefined,keyword,{key,value},limit,offset);
   useEffect(() => {
     let live = true;
     setResult(undefined);
@@ -195,6 +197,7 @@ export default function InspectionSource({
           <label>搜索预览记录
             <Input type="search" value={keyword} onChange={event => setKeyword(event.target.value)} placeholder="输入任务编码或任务名称，支持部分匹配" />
           </label>
+          {onTake && <label>本次截取条数 <InputNumber aria-label="本次截取条数" value={take} onChange={onTake} min={1} precision={0} /></label>}
           {result?.count === 0 && (
             <p>
               {keyword.trim() ? "当前筛选范围内没有匹配的预览记录，请更换关键词或清空搜索。" : "未找到记录，请核对筛选条件。"}
@@ -204,7 +207,7 @@ export default function InspectionSource({
             <>
               <p>
                 命中 {result.count} 条。
-                {detailMode ? `本次填入 ${result.count} 行，每条记录一行；下方仅供预览。` : matrixMode ? `本次填入 ${Math.min(result.count,reportRecordLimit)} 条，每条记录按执行时间展开一列，预览不会改变结果范围。` : result.count > 1
+                {onTake ? (take && take>0 ? `按查询顺序取前 ${Math.min(result.count,take)} 条填报；预览不改变截取范围。` : '请输入正整数条数。') : detailMode ? `本次填入 ${result.count} 行，每条记录一行；下方仅供预览。` : matrixMode ? `本次填入 ${Math.min(result.count,reportRecordLimit)} 条，每条记录按执行时间展开一列，预览不会改变结果范围。` : result.count > 1
                   ? `可从下方 ${result.rows.length} 条候选中选用一条，或继续筛选。`
                   : ""}
               </p>

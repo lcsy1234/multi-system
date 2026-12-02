@@ -7,6 +7,7 @@ import { UniverSheetsDrawingPreset } from '@univerjs/preset-sheets-drawing';
 import drawingCN from '@univerjs/preset-sheets-drawing/locales/zh-CN';
 import '@univerjs/preset-sheets-drawing/lib/index.css';
 import { snapshotFromExcel } from './snapshot.mjs';
+import { exportCurrentWorkbook } from './export.mjs';
 
 window.addEventListener('message', async function open(event) {
   if (event.source !== window.parent || event.data?.kind !== 'open-sheet' || !event.ports[0]) return;
@@ -33,6 +34,12 @@ window.addEventListener('message', async function open(event) {
     }
     if (readonly) workbook.setEditable(false);
     port.onmessage = async ({ data: message }) => {
+      if(message==='export' && !readonly) {
+        try {
+          await workbook.endEditingAsync(true);
+          const bytes=await exportCurrentWorkbook(workbook);port.postMessage({kind:'exported',bytes});
+        } catch(error) { port.postMessage({kind:'error',message:'Excel 导出失败：'+error.message}); }
+      }
       if (message === 'save' && !readonly) {
         try { await workbook.endEditingAsync(true); port.postMessage({ kind: 'snapshot', snapshot: workbook.save() }); }
         catch { port.postMessage({ kind: 'error', message: '无法保存工作簿，请确认当前单元格后重试。' }); }

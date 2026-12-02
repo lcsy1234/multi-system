@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { join } from 'node:path';
 import { chromium } from 'playwright-core';
+import ExcelJS from '../workbook-engine/node_modules/exceljs/excel.js';
 
 const examples = [
   ['杀菌机无菌巡检记录（动态列） .xlsx', 'B3', 'first_exec_time', 2, 1, 6],
@@ -75,6 +76,19 @@ for (const [name, slot, key, row, column, merges] of examples) {
       await page.reload(); await page.getByRole('button',{name:'打开最近保存的报表'}).click();
       await page.frameLocator('iframe[title="在线报表"]').locator('canvas').first().waitFor();
       assert.deepEqual(downloads,[]);
+      if(name.includes('变量模板')) {
+        const grid=page.frameLocator('iframe[title="在线报表"]').locator('canvas[id^="univer-sheet-main-canvas"]');
+        await grid.dblclick({position:{x:85,y:35}});
+        await page.keyboard.press('End');await page.keyboard.insertText('导出校验');await page.keyboard.press('Enter');
+      }
+      const downloaded=page.waitForEvent('download');
+      await page.getByRole('button',{name:'导出 Excel'}).click();
+      const result=await downloaded;assert.match(result.suggestedFilename(),/\.xlsx$/i);
+      const excel=new ExcelJS.Workbook();await excel.xlsx.readFile(await result.path());
+      const exported=excel.worksheets[0];assert.equal(String(exported.getCell(row+1,column+1).value),record.values[field]);
+      assert.equal(exported.model.merges.length,merges);
+      if(name.includes('变量模板')) assert.ok(exported.getSheetValues().flat().some(value=>typeof value==='string' && value.includes('导出校验')));
+      if(name.includes('日点检')) assert.equal(exported.getImages().length,1);
     } finally { await browser.close(); }
   });
 }

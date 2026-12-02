@@ -42,7 +42,7 @@ export function fillInspectionMatrix(sheet: SheetView, matrix: Matrix, records: 
       return !cell || cell.formula || cell.colSpan || cell.rowSpan || (!matrix.times.includes(address) && !!(values[address] ?? cell.text).trim());
     }));
     if (column > widths.length) {
-      if (column * rows.length > 12000) throw Error('结果超过工作表容量，请缩小上方筛选范围');
+      if (column * rows.length > 12000) throw Error('结果超过工作表容量，请减少填报条数');
       widths.push(sheet.widths[1]);
       rows.forEach((line, index) => {
         const source = line.cells.find(cell => cell.address === 'B' + (index+1));

@@ -1,6 +1,7 @@
 import type { CellBinding, TemplateDraft } from '../services/templateStore';
 import { reportRecordLimit as recordColumnLimit, type InspectionRecord } from '../services/inspectionStore';
 import type { SourceSelection } from '../types/sourceSelection';
+import {recordPrefix} from './recordPrefix';
 import { colName, coords, type SheetView } from './templateSheet';
 
 
@@ -12,6 +13,7 @@ export async function fillDynamicRows(
   values: Record<string, Record<string, string>>,
   missing: string[],
   resolve: (field: CellBinding, row: InspectionRecord) => { value?: string; error?: string },
+  take=recordColumnLimit,
 ) {
   const queries = new Map<string, ReturnType<SourceSelection['queryRow']>>();
   const output: SheetView[] = [];
@@ -38,14 +40,15 @@ export async function fillDynamicRows(
         const signature = JSON.stringify(rule);
         let pending = queries.get(signature);
         if (!pending) {
-          pending = selection.queryRow(rule.key, rule.value);
+          const load=(size:number,offset:number)=>selection.queryRow(rule.key,rule.value,size,offset);
+          pending=load(Math.min(take,recordColumnLimit),0).then(async page=>({count:page.count,rows:(await recordPrefix(page,take,load)).rows}));
           queries.set(signature, pending);
         }
         ({ rows: records, count } = await pending);
       }
-      if (records.length < Math.min(count,recordColumnLimit)) throw Error(`${sheet.name} ${address} 明细读取不完整，请重试。`);
-      if (count > recordColumnLimit)
-        notes.push(`${sheet.name} ${address} 命中 ${count} 条，已填前 ${recordColumnLimit} 条`);
+      if (records.length < Math.min(count,take)) throw Error(`${sheet.name} ${address} 明细读取不完整，请重试。`);
+      if (count > take)
+        notes.push(`${sheet.name} ${address} 命中 ${count} 条，已填前 ${take} 条`);
       if (!count) {
         values[sheet.name][address] = '';
         missing.push(`${sheet.name} ${address}（本行无匹配记录）`);
@@ -62,7 +65,7 @@ export async function fillDynamicRows(
       };
       let next = col;
       let append = false;
-      for (const [i, record] of records.slice(0, recordColumnLimit).entries()) {
+      for (const [i, record] of records.slice(0, take).entries()) {
         if (i) {
           next++;
           const existing = rows[row - 1].cells.find((cell) => cell.address === colName(next) + row);
@@ -83,7 +86,7 @@ export async function fillDynamicRows(
             let dest = extended.get(id);
             if (!dest) {
               dest = widths.length + 1;
-              if (dest * rows.length > 12000) throw Error('横向填充后工作表超过 12000 格，请缩小范围');
+              if (dest * rows.length > 12000) throw Error('横向填充后工作表超过 12000 格，请减少填报条数');
               extended.set(id, dest);
               widths.push(sheet.widths[col - 1]);
               for (const [r, line] of rows.entries()) {
