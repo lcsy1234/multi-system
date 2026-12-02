@@ -45,10 +45,11 @@ test('真实动态列模板：八条记录经 Go 生成，固定签字栏及样�
     const payload=await response.json();
     const generated=new ExcelJS.Workbook();await generated.xlsx.load(Buffer.from(payload.workbook,'base64'));
     const columns=[2,3,4,5,6,7,8,9];
-    const verify=book=>{
+    const verify=(book,edited=false)=>{
       const sheet=book.worksheets[0];
       for(const [position,column] of columns.entries()) for(let row=3;row<=8;row++) assert.equal(sheet.getCell(row,column).value,source.rows[position].values[index],`${row}/${column}`);
-      assert.equal(sheet.getCell('L5').value,original.worksheets[0].getCell('J5').value);
+      assert.equal(sheet.getCell('L5').value,edited ? '记录人：' : original.worksheets[0].getCell('J5').value);
+      if(edited) { assert.equal(sheet.getCell('M5').value,'张三');assert.equal(sheet.getCell('N5').value,'复核：');assert.equal(sheet.getCell('P5').value,'日期：'); }
       assert.ok(sheet.model.merges.includes('F1:I1'));
       assert.ok(sheet.model.merges.includes('E2:I2'));
       assert.equal(sheet.getColumn(8).width,sheet.getColumn(2).width);
@@ -65,6 +66,13 @@ test('真实动态列模板：八条记录经 Go 生成，固定签字栏及样�
       await page.locator('iframe[title="在线报表"]').scrollIntoViewIfNeeded();
       await page.screenshot({path:join(process.env.E2E_ARTIFACT_DIR,'excelize-eight-records.png')});
     }
+    await button('保存在线报表').click({trial:true});
+    const canvas=page.frameLocator('iframe[title="在线报表"]').locator('canvas[id^="univer-sheet-main-canvas"]');
+    await canvas.click({position:{x:85,y:35}});
+    for(let step=0;step<4;step++) await page.keyboard.press('ArrowDown');
+    for(let step=0;step<12;step++) await page.keyboard.press('ArrowRight');
+    await page.keyboard.press('F2');
+    await page.keyboard.type('Z');await page.keyboard.press('Backspace');await page.keyboard.insertText('张三');await page.keyboard.press('Enter');
     await button('保存在线报表').click();
     await page.getByText('在线报表已保存到本机。').waitFor();
     const saved = await page.evaluate(async()=>{
@@ -72,11 +80,12 @@ test('真实动态列模板：八条记录经 Go 生成，固定签字栏及样�
       return (await latestWorkbook()).snapshot;
     });
     const savedSheet=saved.sheets[saved.sheetOrder[0]];
-    assert.ok(savedSheet.cellData[4][11].v.includes('复核：'));
-    assert.ok(savedSheet.cellData[4][11].v.includes('日期：'));
+    assert.equal(savedSheet.cellData[4][12].v,'张三');
+    assert.equal(savedSheet.cellData[4][13].v,'复核：');
+    assert.equal(savedSheet.cellData[4][15].v,'日期：');
     assert.ok(savedSheet.columnCount>14,'签字长文本后应保留可横向滚动的显示空间');
     await page.reload();await button('打开最近保存的报表').click();
     const download=page.waitForEvent('download');await button('导出 Excel').click();
-    const exported=new ExcelJS.Workbook();await exported.xlsx.readFile(await (await download).path());verify(exported);
+    const exported=new ExcelJS.Workbook();await exported.xlsx.readFile(await (await download).path());verify(exported,true);
   } finally {await browser.close();}
 });

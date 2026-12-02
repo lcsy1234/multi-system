@@ -8,6 +8,7 @@ import drawingCN from '@univerjs/preset-sheets-drawing/locales/zh-CN';
 import '@univerjs/preset-sheets-drawing/lib/index.css';
 import { snapshotFromExcel } from './snapshot.mjs';
 import { exportCurrentWorkbook } from './export.mjs';
+import { separateSignatureFields } from './signature.mjs';
 
 window.addEventListener('message', async function open(event) {
   if (event.source !== window.parent || event.data?.kind !== 'open-sheet' || !event.ports[0]) return;
@@ -24,6 +25,7 @@ window.addEventListener('message', async function open(event) {
     const rendered = new Promise(resolve => {
       api.addEvent(api.Event.LifeCycleChanged, ({stage}) => { if (stage >= api.Enum.LifecycleStages.Rendered) resolve(); });
     });
+    if (!readonly) separateSignatureFields(data.snapshot);
     const workbook = api.createWorkbook(data.snapshot);
     await rendered;
     for (const picture of data.pictures) {
