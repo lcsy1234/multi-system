@@ -1,19 +1,24 @@
-import TemplateWorkbench from '../component/inspection/TemplateWorkbench';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Button } from 'antd';
+import TemplateWorkbench from '../component/inspection/TemplateWorkbench';
 import OnlineWorkbook from '../component/inspection/OnlineWorkbook';
-import { latestWorkbook, type SavedWorkbook } from '../services/onlineSnapshot';
+import { listReports, readReport, type SavedWorkbook } from '../services/onlineSnapshot';
+import styles from './online-report.module.less';
+
+const sections = ['报表模版', '模板列表', '巡检数据源', '报表记录'] as const;
+export type ReportSection = typeof sections[number];
+
+function ReportHistory() {
+  const [records, setRecords] = useState<Awaited<ReturnType<typeof listReports>>>();
+  const [saved, setSaved] = useState<SavedWorkbook>();
+  const [error, setError] = useState('');
+  useEffect(() => { void listReports().then(setRecords, () => setError('无法读取本机报表记录。')); }, [saved]);
+  return <section><h2>报表记录</h2>{error && <p role="alert">{error}</p>}{saved ? <><Button onClick={() => setSaved(undefined)}>返回记录列表</Button><h3>{saved.name}</h3><OnlineWorkbook name={saved.name} snapshot={saved.snapshot}/></> : !records ? !error && '正在读取…' : !records.length ? <p>暂无报表记录。复核排版后，在报表中点「保存在线报表」。</p> : <ul>{records.map(record => <li key={record.id}><Button type="link" onClick={() => void readReport(record.id).then(setSaved, () => setError('无法打开这份报表。'))}>{record.name}</Button>{record.time && new Date(record.time).toLocaleString()}</li>)}</ul>}</section>;
+}
 
 export default function OnlineReport() {
-  const [saved, setSaved] = useState<SavedWorkbook>();
-  const [notice, setNotice] = useState('');
-  return <main><div className="eyebrow">工厂工作台 / 智能填报</div><h1>在线表格填报</h1>
-    <p>上传 XLSX，绑定变量后按筛选结果填报。复杂表头可保留；一条记录占多行时，请在「绑定变量」指定明细区。图表、透视表、宏和打印版式不保证在线还原。</p>
-    <Button onClick={async () => {
-      if (saved) { setSaved(undefined); return; }
-      try { const book = await latestWorkbook(); setSaved(book); setNotice(book ? '' : '本机尚无已保存的在线报表。'); }
-      catch { setNotice('无法读取本机报表。'); }
-    }}>{saved ? '返回填报' : '打开最近保存的报表'}</Button><p role="status">{notice}</p>
-    {saved && <><h2>{saved.name}</h2><OnlineWorkbook snapshot={saved.snapshot} name={saved.name} /></>}
-    <div hidden={!!saved}><TemplateWorkbench online /></div></main>;
+  const [section, setSection] = useState<ReportSection>('报表模版');
+  return <main className={styles.page}><div className="eyebrow">工厂工作台 / 智能填报</div><h1>在线表格填报</h1>
+    <div className={styles.layout}><nav aria-label="填报模块">{sections.map(item => <button key={item} aria-current={section === item ? 'page' : undefined} onClick={() => setSection(item)}>{item}</button>)}</nav>
+      <div className={styles.content}><div hidden={section === '报表记录'}><TemplateWorkbench online section={section} onSection={setSection}/></div>{section === '报表记录' && <ReportHistory/>}</div></div></main>;
 }

@@ -4,6 +4,7 @@
   "version": "1.0.0",
   "dependencies": {
     "@univerjs/core": "0.10.10",
+    "@univerjs/preset-sheets-conditional-formatting": "0.10.10",
     "@univerjs/preset-sheets-core": "0.10.10",
     "@univerjs/preset-sheets-drawing": "0.10.10",
     "esbuild": "0.25.12",

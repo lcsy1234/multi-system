@@ -30,6 +30,7 @@ export function matrixSlot(matrix: Matrix, address: string) {
 export function fillInspectionMatrix(sheet: SheetView, matrix: Matrix, records: InspectionRecord[], bindings: Record<string, CellBinding>, values: Record<string,string>, missing: string[], resolve: (field: CellBinding, record: InspectionRecord) => {value?:string}) {
   const rows = sheet.rows.map(row => ({...row, cells: [...row.cells]}));
   const widths = [...sheet.widths];
+  const repeatedCells:Record<string,string>={};
   const lineNumbers = [matrix.header, ...matrix.lines.keys()];
   const timeBinding = matrix.times.map(address => bindings[address]).find(Boolean);
   for (const [row, label] of matrix.lines) values['A' + row] = label;
@@ -52,9 +53,10 @@ export function fillInspectionMatrix(sheet: SheetView, matrix: Matrix, records: 
     for (const row of lineNumbers) {
       const binding = row === matrix.header ? timeBinding : bindings['A'+row] ?? bindings['B'+row];
       const address = colName(column) + row;
+      if(column>2) repeatedCells[address]='B'+row;
       values[address] = binding ? resolve(binding, record).value ?? '' : '';
       if (!values[address]) missing.push(`${sheet.name} ${address}`);
     }
   }
-  return {...sheet, rows, widths, lastColumn:colName(widths.length)};
+  return {...sheet, rows, widths, repeatedCells,lastColumn:colName(widths.length)};
 }

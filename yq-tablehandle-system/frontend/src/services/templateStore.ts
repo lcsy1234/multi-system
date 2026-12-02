@@ -13,6 +13,7 @@ export type TemplateDraft = {
   filterFields?: string[];
   detailBands?: Record<string,{start:number;end:number}>;
   columnLayouts?: Record<string,ColumnLayout>;
+  conditions?: Record<string,import('../utils/reportConditions').FormatRule[]>;
 };
 
 async function database(): Promise<IDBDatabase> {

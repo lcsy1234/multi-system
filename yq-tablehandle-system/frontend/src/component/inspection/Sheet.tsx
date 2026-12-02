@@ -1,6 +1,7 @@
 import { useMemo, type ReactNode } from "react";
 import { Button } from "antd";
 import type { SheetView } from "../../utils/templateSheet";
+import {conditionFill} from '../../utils/reportConditions';
 import styles from "./Sheet.module.less";
 
 export default function Sheet({
@@ -63,6 +64,7 @@ export default function Sheet({
               <tr key={index} style={{ height: `${row.height}pt` }}>
                 {row.cells.map((cell, position) => {
                   const text = edits?.[cell.address] ?? cell.text;
+                  const backgroundColor=conditionFill(view.conditions,cell.address,text);
                   const note = annotations?.[cell.address];
                   const editable = onEdit && (!cell.formula || allowFormulaEdit) && (!canEdit || canEdit(cell.address, cell.text));
                   const editor = (!cell.formula || allowFormulaEdit) && renderEditor?.(cell.address, cell.text);
@@ -74,6 +76,7 @@ export default function Sheet({
                       onClick={editable && !editor ? () => onEdit(cell.address, edits?.[cell.address] ?? (cell.formulaText ? "="+cell.formulaText : text)) : undefined}
                       style={{
                         ...cell.style,
+                        ...(backgroundColor ? {backgroundColor} : {}),
                         ...(isSelected?.(cell.address) ? {boxShadow:'inset 0 0 0 2px #1677ff'} : {}),
                         overflow: spill || editor || note ? "visible" : "hidden",
                       }}

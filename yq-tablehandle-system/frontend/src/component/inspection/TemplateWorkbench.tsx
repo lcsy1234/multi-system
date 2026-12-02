@@ -28,10 +28,13 @@ import MappingSuggestions from './MappingSuggestions';
 import DetailBandSettings from './DetailBandSettings';
 import {recordPrefix} from '../../utils/recordPrefix';
 import OnlineWorkbook from './OnlineWorkbook';
+import ConditionPanel from './ConditionPanel';
+import {expandConditions} from '../../utils/reportConditions';
 import ColumnLayoutSettings from './ColumnLayoutSettings';
 import {renderColumnLayout} from '../../utils/columnLayout';
+import type { ReportSection } from '../../pages/online-report';
 
-export default function TemplateWorkbench({ online = false }: { online?: boolean }) {
+export default function TemplateWorkbench({ online = false, section, onSection }: { online?: boolean; section?: ReportSection; onSection?: (section:ReportSection)=>void }) {
   const request = useContext(RequestContext);
   const [chatOpen,setChatOpen] = useState(false);
   const [repeat,setRepeat] = useState(false);
@@ -42,7 +45,8 @@ export default function TemplateWorkbench({ online = false }: { online?: boolean
   const [binding, setBinding] = useState("");
   const formulaRecommendations = useRef(new Map<string,Promise<string>>());
   const [formula, setFormula] = useState("");
-  const [previewMode, setPreviewMode] = useState<"draft" | "compare" | "bindings">("draft");
+  const [previewMode, setPreviewMode] = useState<"draft" | "compare" | "bindings" | "conditions">("draft");
+  const [conditionRange,setConditionRange]=useState('A1');
   const compare = previewMode === "compare";
   const showBindings = previewMode === "bindings";
   const [report, setReport] = useState<GeneratedReport>();
@@ -53,9 +57,11 @@ export default function TemplateWorkbench({ online = false }: { online?: boolean
   const [generating, setGenerating] = useState(false);
   const [take,setTake]=useState<number|null>(reportRecordLimit);
   const [configuringColumns,setConfiguringColumns]=useState(false);
+  const [accepted,setAccepted]=useState(false);
+  const [sessionLayouts,setSessionLayouts]=useState<TemplateDraft['columnLayouts']>();
   const [reportError, setReportError] = useState("");
   const resultPanel = useRef<HTMLElement>(null);
-  useEffect(() => { setReport(undefined); setReportError(""); }, [selection, draft,take]);
+  useEffect(() => { setReport(undefined); setAccepted(false); setReportError(""); }, [selection, draft,take,sessionLayouts]);
   useEffect(() => { if (report) resultPanel.current?.scrollIntoView({ block: "start" }); }, [report]);
   const [sheets, setSheets] = useState<SheetView[]>([]);
   const [previewFile,setPreviewFile]=useState<Blob>();
@@ -64,8 +70,8 @@ export default function TemplateWorkbench({ online = false }: { online?: boolean
     let active=true;
     setPreviewError('');setPreviewFile(undefined);
     if(online && draft && previewMode==='draft') {
-      if(!Object.values(draft.edits).some(edits=>Object.keys(edits).length)) setPreviewFile(draft.original);
-      else exportWorkbook(draft.original,sheets,{},draft.edits).then(file=>{if(active)setPreviewFile(file);},error=>{if(active)setPreviewError(String(error));});
+      if(!Object.values(draft.edits).some(edits=>Object.keys(edits).length) && !Object.values(draft.conditions ?? {}).some(rules=>rules.length)) setPreviewFile(draft.original);
+      else exportWorkbook(draft.original,sheets.map(sheet=>({...sheet,conditions:draft.conditions?.[sheet.name]})),{},draft.edits).then(file=>{if(active)setPreviewFile(file);},error=>{if(active)setPreviewError(String(error));});
     }
     return ()=>{active=false;};
   },[draft,sheets,online,previewMode]);
@@ -78,6 +84,7 @@ export default function TemplateWorkbench({ online = false }: { online?: boolean
     const parsed = await openSheets(next.original);
     setSheets(parsed);
     setDraft(next);
+    setSessionLayouts(undefined);
     setIndex(0);
     setPreviewMode("draft");
     setReport(undefined);
@@ -111,7 +118,8 @@ export default function TemplateWorkbench({ online = false }: { online?: boolean
     return true;
   }
   const view = sheets[index];
-  const layouts=online ? draft?.columnLayouts : undefined;
+  useEffect(()=>setConditionRange('A1'),[view?.name,draft?.id]);
+  const layouts=online ? sessionLayouts ?? draft?.columnLayouts : undefined;
   const matrices = useMemo(() => new Map(sheets.map(sheet => [sheet.name, layouts?.[sheet.name] ? undefined : inspectionMatrix(sheet, draft?.edits[sheet.name])])), [sheets, draft?.edits,layouts]);
   const matrix = view && matrices.get(view.name);
   const matrixMode = [...matrices.values()].some(Boolean) || !!Object.keys(layouts ?? {}).length;
@@ -164,7 +172,7 @@ export default function TemplateWorkbench({ online = false }: { online?: boolean
     const role = matrix ? coords(address).row < matrix.header ? '表头显示 · ' : '结果字段 · ' : '';
     return [address, { key: typeof item === "string" ? item : item.formula, label: role + (fieldLabel ?? ''), value: resolved.error ?? resolved.value }];
   })) : undefined;
-  async function generate() {
+  async function generate(current = () => true) {
     if (!selection || !draft || generationBlocker) return;
     setReport(undefined);
     const bounded = matrixMode || dynamic || detailMode;
@@ -288,7 +296,13 @@ export default function TemplateWorkbench({ online = false }: { online?: boolean
         values[sheet.name] = shifted;
       }
     }
+    result.sheets=result.sheets.map((sheet,index)=>{
+      const layout=online && backendLayouts[sheet.name];
+      const insert=layout ? {after:coords(layout.end).col,extra:Math.max(0,sheet.widths.length-sheets[index].widths.length)} : undefined;
+      return {...sheet,conditions:expandConditions(draft.conditions?.[sheet.name] ?? [],sheet,insert)};
+    });
     const blob = await exportWorkbook(original, result.sheets, values);
+    if (!current()) return;
     const url = URL.createObjectURL(blob);
     const code=selection.row?.code ?? "筛选结果";
     const name = `${draft.name.replace(/\.xlsx$/i, "")}-${code}.xlsx`;
@@ -303,21 +317,31 @@ export default function TemplateWorkbench({ online = false }: { online?: boolean
   }
   const generationBlocker = generating ? "正在生成完整 Excel…" : busy ? "正在读取或保存模板，请稍等。"
     : edit ? "请先确认或取消当前单元格的编辑。"
-    : dirty ? "模板或筛选项有未保存的修改，请先点「保存模板」。"
+    : dirty && !online ? "模板或筛选项有未保存的修改，请先点「保存模板」。"
     : !selection ? "请检查巡检数据源连接，并等待筛选完成。"
     : online && !selection.count ? '没有符合筛选条件的记录，请调整筛选条件。'
     : online && (matrixMode || dynamic || detailMode) && (!Number.isSafeInteger(take) || (take ?? 0)<1) ? '请输入正整数截取条数。'
     : online && dynamic && Math.min(selection.count,take ?? 0)>12000 ? '超过工作表容量，请减少截取条数。'
     : matrixMode && sheets.some(sheet=>matrices.get(sheet.name) && (Math.min(selection.count,online ? take ?? 0 : reportRecordLimit)+1)*sheet.rows.length>12000) ? '超过工作表容量，请减少截取条数。'
     : dynamic || matrixMode || detailMode ? "" : !selection.row && selection.count > 1 ? `命中 ${selection.count} 条记录，请在预览记录下点「选用这条记录」。` : !selection.row ? "未命中巡检记录，无法生成 Excel。" : "";
+  const autoGenerate = useRef(generate);
+  autoGenerate.current = generate;
+  const [refresh,setRefresh]=useState(0);
+  useEffect(()=>{
+    if(section !== '巡检数据源' || !draft || generationBlocker || report || accepted) return;
+    let current=true;
+    const timer=window.setTimeout(()=>{setReportError(''); void autoGenerate.current(()=>current).catch(error=>{if(current)setReportError(String(error));});},350);
+    return ()=>{current=false;window.clearTimeout(timer);};
+  },[section,draft,selection,take,sessionLayouts,generationBlocker,report,accepted,refresh]);
   return (
     <div className={chatOpen ? styles.withChat : undefined}>
     <InspectionChat key={draft?.id} open={chatOpen} setOpen={setChatOpen} context={{
       sheet: view?.name, cell: edit?.address, label: edit && view && draft ? templateFieldName(view, edit.address, edit.text, draft.edits[view.name]) : undefined,
       binding: edit ? (binding === "=formula" ? formula : binding) : undefined, fields: sourceMeta?.fields ?? [],
     }} />
-    <section className={styles.desk} aria-label="模板校对">
-      <section className="desk-panel">
+    <section className={`${styles.desk} ${online ? styles.onlineDesk : ''}`} aria-label="模板校对">
+      {section === '模板列表' && <section className="desk-panel"><h2>模板列表</h2>{!library.length && <p>暂无已保存模板。请在「报表模版」导入并保存。</p>}{library.map(item=><div key={item.id}><Button type="link" onClick={()=>{if(maySwitch()) void run(async()=>{await display(await readDraft(item.id));onSection?.('报表模版');});}}>{item.name}</Button></div>)}</section>}
+      <section className="desk-panel" hidden={online && section !== '报表模版'}>
       <h2><small aria-hidden="true">01</small>报表模板</h2>
       <p className="desk-caption">选择空白表样，校对后保存在当前浏览器。</p>
       <fieldset disabled={busy || generating}>
@@ -345,7 +369,7 @@ export default function TemplateWorkbench({ online = false }: { online?: boolean
             }}
           />
         </label>
-        {!!library.length && (
+        {!online && !!library.length && (
           <label>
             {" "}
             已保存模板{" "}
@@ -396,9 +420,11 @@ export default function TemplateWorkbench({ online = false }: { online?: boolean
             <Button htmlType="button" aria-expanded={showBindings} onClick={() => leaveCell() && setPreviewMode(showBindings ? "draft" : "bindings")}>
               {showBindings ? "收起绑定变量" : "绑定变量"}
             </Button>
+            <Button aria-expanded={previewMode==='conditions'} onClick={()=>leaveCell() && setPreviewMode(previewMode==='conditions'?'draft':'conditions')}>条件格式</Button>
+            {previewMode==='conditions' && <ConditionPanel key={`${draft.id}:${view.name}`} sheet={view} labels={fieldLabels} range={conditionRange} setRange={setConditionRange} rules={draft.conditions?.[view.name] ?? []} onChange={rules=>{setDraft({...draft,conditions:{...draft.conditions,[view.name]:rules}});setDirty(true);}}/>}
             {showBindings && <section aria-label="绑定变量预览" className={styles.horizontalScroll}>
               {online && sourceMeta && <><p>{layouts?.[view.name] ? `已确认：${layouts[view.name].mode==='batch'?'一次巡检一列':'一条记录一列'}，区域 ${layouts[view.name].start}:${layouts[view.name].end}` : matrix ? '已识别标准动态列：一条记录一列。' : '非标准动态列模板：请框选区域并确认一列代表什么。'}</p><Button onClick={()=>setConfiguringColumns(true)}>配置动态列</Button> {layouts?.[view.name] && <Button onClick={()=>{const next={...layouts};delete next[view.name];setDraft({...draft,columnLayouts:next});setDirty(true);}}>恢复自动识别</Button>}
-              {configuringColumns && <ColumnLayoutSettings sheet={view} fields={sourceMeta.fields} records={selection?.rows.slice(0,take ?? 0) ?? []} edits={draft.edits[view.name] ?? {}} initial={layouts?.[view.name]} onClose={()=>setConfiguringColumns(false)} onApply={rule=>{setDraft({...draft,columnLayouts:{...layouts,[view.name]:rule}});setDirty(true);setConfiguringColumns(false);setNotice('动态列预览已确认，请保存模板。');}}/>}</>}
+              </>}
               {online && !matrix && !layouts?.[view.name] && <DetailBandSettings key={`${draft.id}:${view.name}`} maximum={view.rows.length} initial={bands?.[view.name]} onChange={band=>{
                 const detailBands={...draft.detailBands}; if(band) detailBands[view.name]=band; else delete detailBands[view.name];
                 setDraft({...draft,detailBands});setDirty(true);
@@ -419,12 +445,14 @@ export default function TemplateWorkbench({ online = false }: { online?: boolean
             </section>}
             {online && previewMode === 'draft' ? (previewFile ? <OnlineWorkbook key={draft.id} file={previewFile} name={draft.name} readonly /> : <p role="status">{previewError || '正在准备模板预览…'}</p>) : <div className={`template-preview${compare ? " comparing" : ""}`}>
               <Sheet
-                view={view}
+                view={{...view,conditions:draft.conditions?.[view.name]}}
                 label="模板草稿"
                 annotations={annotations}
                 onUnbind={unbindCell}
                 edits={draft.edits[view.name]}
-                onEdit={previewMode === "draft" ? undefined : selectCell}
+                allowFormulaEdit={previewMode==='conditions'}
+                isSelected={previewMode==='conditions'?address=>address===conditionRange:undefined}
+                onEdit={previewMode === "draft" ? undefined : previewMode==='conditions'?setConditionRange:selectCell}
               />
               {compare && <Sheet view={view} label="原件" onEdit={selectCell} />}
             </div>}
@@ -542,14 +570,17 @@ export default function TemplateWorkbench({ online = false }: { online?: boolean
       </fieldset>
       <p role="status">{busy ? "正在读取或保存模板…" : notice}</p>
       </section>
-      <fieldset className="desk-panel" disabled={busy || generating}><InspectionSource take={take} onTake={online && (detailMode || matrixMode || dynamic) ? setTake : undefined} detailMode={detailMode} matrixMode={matrixMode} onSource={setSourceMeta} onSelection={setSelection} previewBindings={previewBindings} filterFields={filterFields} templateId={draft?.id}
+      <fieldset hidden={online && section !== '巡检数据源'} className="desk-panel" disabled={busy || generating}><InspectionSource take={take} onTake={online && (detailMode || matrixMode || dynamic) ? setTake : undefined} detailMode={detailMode} matrixMode={matrixMode} onSource={setSourceMeta} onSelection={setSelection} previewBindings={previewBindings} filterFields={filterFields} templateId={draft?.id}
         onFiltersChange={filterFields => {
           if (!draft) return;
           setDraft({ ...draft, filterFields });
           setDirty(true);
           setNotice("筛选项已调整，请保存模板");
         }} /></fieldset>
-      {draft && (
+      {online && section==='报表模版' && draft && <Button disabled={!!edit} onClick={()=>onSection?.('巡检数据源')}>接入数据并复核排版</Button>}
+      {online && section==='巡检数据源' && <section className="desk-panel"><h2>排版复核</h2>{!draft ? <p>请先在「报表模版」导入模板，或从「模板列表」打开已有模板。</p> : <><p>{draft.name} · {generationBlocker || (report ? '请核对列头、行名和对应数据。' : reportError || '正在用本次数据生成原表预览…')}</p>{sourceMeta && <><label>调整工作表 <select value={index} onChange={event=>setIndex(Number(event.target.value))}>{sheets.map((sheet,position)=><option key={sheet.name} value={position}>{sheet.name}</option>)}</select></label> <Button disabled={!selection?.count} onClick={()=>setConfiguringColumns(true)}>调整动态列排版</Button></>}{reportError && <Button onClick={()=>setRefresh(value=>value+1)}>重试预览</Button>}{report && !accepted && <Button type="primary" onClick={()=>setAccepted(true)}>采用本次结果</Button>}{report && sessionLayouts && <Button onClick={()=>void run(async()=>{const next={...draft,columnLayouts:sessionLayouts,updated:Date.now()};await saveDraft(next);setDraft(next);setSessionLayouts(undefined);setDirty(false);setLibrary(await listDrafts());setNotice('已保存模板及动态列规则');})}>保存为模板规则</Button>}<p role="status">{notice}</p></>}</section>}
+      {online && configuringColumns && view && draft && sourceMeta && <ColumnLayoutSettings key={view.name} sheet={view} fields={sourceMeta.fields} records={selection?.rows.slice(0,take ?? 0) ?? []} edits={draft.edits[view.name] ?? {}} initial={layouts?.[view.name]} onClose={()=>setConfiguringColumns(false)} onApply={rule=>{const next={...layouts,[view.name]:rule};if(section==='巡检数据源')setSessionLayouts(next);else {setDraft({...draft,columnLayouts:next});setSessionLayouts(undefined);setDirty(true);}setConfiguringColumns(false);}}/>}
+      {draft && !online && (
         <div className="desk-actions">
         <Button type="primary"
           disabled={!!generationBlocker}
@@ -568,11 +599,11 @@ export default function TemplateWorkbench({ online = false }: { online?: boolean
         {reportError && <p role="alert">本次报表生成失败：{reportError}</p>}
         </div>
       )}
-      {report && (
+      {report && (!online || section==='巡检数据源') && (
         <section className="desk-panel desk-result" ref={resultPanel} aria-label="生成的完整报表">
           <h3>本次报表 · {report.name}</h3>
           {online && report.list && <details><summary>核对回填明细（{report.list.rows.length} 条）</summary><Table size="small" scroll={{x:true}} pagination={{pageSize:10,showSizeChanger:false}} rowKey="id" dataSource={report.list.rows.map((row,id)=>({...row,id}))} columns={report.list.columns.map((title,index)=>({title,key:index,dataIndex:String(index)}))}/></details>}
-          {online ? <><p>{report.notes.join('；')}</p>{!!report.missing.length && <p>缺少值：{report.missing.join('、')}</p>}<OnlineWorkbook key={report.url} name={report.name} url={report.url} /></> : <ReportEditor key={report.url} report={report} initialIndex={reportIndex} />}
+          {online ? <><p>{report.notes.join('；')}</p>{!!report.missing.length && <p>缺少值：{report.missing.join('、')}</p>}<OnlineWorkbook key={`${report.url}:${accepted}`} name={report.name} url={report.url} readonly={!accepted} /></> : <ReportEditor key={report.url} report={report} initialIndex={reportIndex} />}
         </section>
       )}
     </section>

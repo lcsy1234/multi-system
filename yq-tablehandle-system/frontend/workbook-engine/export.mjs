@@ -27,6 +27,15 @@ export async function exportCurrentWorkbook(workbook, printSettings = {}) {
   for(const id of snapshot.sheetOrder) {
     const source=snapshot.sheets[id];
     const sheet=excel.addWorksheet(source.name,{state:source.hidden?'hidden':'visible'});
+    let priority=0;
+    for(const condition of workbook.getSheetBySheetId(id).getConditionalFormattingRules()) {
+      const {rule}=condition;
+      if(rule.subType!=='formula' || !color(rule.style?.bg)) throw Error('此条件格式暂不支持导出');
+      for(const range of condition.ranges) {
+        const start=sheet.getCell(range.startRow+1,range.startColumn+1).address,end=sheet.getCell(range.endRow+1,range.endColumn+1).address;
+        sheet.addConditionalFormatting({ref:start===end?start:`${start}:${end}`,rules:[{priority:++priority,type:'expression',formulae:[rule.value.replace(/^=/,'')],stopIfTrue:condition.stopIfTrue,style:{fill:{type:'pattern',bgColor:color(rule.style.bg)}}}]});
+      }
+    }
     if(printSettings[id]) { sheet.pageSetup=printSettings[id].pageSetup; sheet.headerFooter=printSettings[id].headerFooter; }
     for(const [index,dimension] of Object.entries(source.columnData ?? {})) {
       const column=sheet.getColumn(Number(index)+1);if(dimension.w!=null) column.width=Math.max(0,(dimension.w-5)/7);column.hidden=!!dimension.hd;

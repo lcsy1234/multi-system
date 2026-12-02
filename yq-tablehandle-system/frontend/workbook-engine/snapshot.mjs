@@ -39,9 +39,17 @@ export async function snapshotFromExcel(bytes, name) {
   const palette = themeColors(excel.model.themes?.theme1);
   const textMeasure = document.createElement('canvas').getContext('2d');
   const pictures = [];
+  const conditions = {};
   const snapshot = { id: crypto.randomUUID(), name, locale: LocaleType.ZH_CN, styles: {}, sheets: {}, sheetOrder: [], printSettings: {} };
   for (const worksheet of excel.worksheets) {
     const id = 'sheet-' + worksheet.id;
+    const rules = (worksheet.conditionalFormattings ?? []).flatMap(group=>group.rules.flatMap(rule=>{
+      const rgb=rule.style?.fill?.bgColor?.argb;
+      if(rule.type!=='expression' || !rgb || !rule.formulae?.[0] || !/^[A-Z]+\d+(?::[A-Z]+\d+)?$/.test(group.ref)) return [];
+      const [start,end=start]=group.ref.split(':').map(position);
+      return [{priority:rule.priority, ranges:[{startRow:start[0],endRow:end[0],startColumn:start[1],endColumn:end[1]}],cfId:crypto.randomUUID(),stopIfTrue:!!rule.stopIfTrue,rule:{type:'highlightCell',subType:'formula',value:'='+rule.formulae[0],style:{bg:{rgb:'#'+rgb.slice(-6)}}}}];
+    }));
+    if(rules.length) conditions[id]=rules.sort((left,right)=>left.priority-right.priority);
     snapshot.printSettings[id] = {pageSetup: worksheet.pageSetup, headerFooter: worksheet.headerFooter};
     const sheet = { id, name: worksheet.name, rowCount: Math.max(32, worksheet.rowCount), columnCount: Math.max(12, worksheet.columnCount),
       defaultRowHeight: (worksheet.properties.defaultRowHeight || 15) * 4 / 3, defaultColumnWidth: 72, rowData: {}, columnData: {}, cellData: {},
@@ -96,5 +104,6 @@ export async function snapshotFromExcel(bytes, name) {
         w:span(tl,br,'nativeCol',ext?.width),h:span(tl,br,'nativeRow',ext?.height) });
     }
   }
+  if(Object.keys(conditions).length) snapshot.resources=[{name:'SHEET_CONDITIONAL_FORMATTING_PLUGIN',data:JSON.stringify(conditions)}];
   return { snapshot, pictures };
 }

@@ -1,0 +1,7 @@
+:global(.pangu-plugin-tablehandle) main.page { max-width: none; margin: 0; padding: 16px clamp(12px, 1vw, 20px) 32px; }
+.layout { display: grid; grid-template-columns: 144px minmax(0, 1fr); gap: 12px; align-items: start; margin-top: 12px; }
+.layout nav { display: grid; gap: 4px; padding: 8px; background: white; border: 1px solid #d6e1db; border-radius: 8px; }
+.layout nav button { padding: 10px 14px; border: 0; background: transparent; color: #34473c; text-align: left; cursor: pointer; }
+.layout nav button[aria-current] { background: #e9f4ee; color: #20553d; font-weight: 600; }
+.content { min-width: 0; }
+@media(max-width: 820px) { .layout { grid-template-columns: minmax(0,1fr); } .layout nav { grid-template-columns: repeat(4,1fr); } }

@@ -26,6 +26,7 @@ export async function fillDynamicRows(
     }
     const rows = sheet.rows.map((row) => ({ ...row, cells: [...row.cells] }));
     const widths = [...sheet.widths];
+    const repeatedCells:Record<string,string>={};
     const reserved = new Set(targets.get(sheet.name)?.values());
     const extended = new Map<string, number>();
     for (const [bound, rule] of entries) {
@@ -107,6 +108,7 @@ export async function fillDynamicRows(
           }
         }
         const dest = colName(next) + row;
+        if(dest!==address) repeatedCells[dest]=address;
         const result = resolve(binding, record);
         const template = draft.edits[sheet.name]?.[address] ?? anchor.text;
         values[sheet.name][dest] = template.includes('{')
@@ -115,7 +117,7 @@ export async function fillDynamicRows(
         if (!result.value) missing.push(`${sheet.name} ${dest}`);
       }
     }
-    output.push({ ...sheet, rows, widths, lastColumn: colName(widths.length) });
+    output.push({ ...sheet, rows, widths, repeatedCells,lastColumn: colName(widths.length) });
   }
   return { sheets: output, notes };
 }

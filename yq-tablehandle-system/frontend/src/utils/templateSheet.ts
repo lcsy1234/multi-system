@@ -1,6 +1,9 @@
 import { strFromU8, strToU8, unzipSync, zipSync } from "fflate";
 import { format } from "ssf";
 import { detailFormula } from './detailFormula';
+import {excelCondition, type FormatRule} from './reportConditions';
+import {colName,coords} from './sheetAddress';
+export {colName,coords} from './sheetAddress';
 import type { CSSProperties } from "react";
 
 const main = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
@@ -24,25 +27,6 @@ function parseXml(bytes: Uint8Array | undefined) {
   if (xml.doctype || xml.querySelector("parsererror"))
     throw Error("原件的 XML 格式不受支持");
   return xml;
-}
-
-export function coords(address: string) {
-  const match = /^([A-Z]{1,3})([1-9]\d{0,6})$/.exec(address);
-  if (!match) throw Error("工作表包含无效坐标");
-  return {
-    row: Number(match[2]),
-    col: Array.from(match[1]).reduce(
-      (value, char) => value * 26 + char.charCodeAt(0) - 64,
-      0,
-    ),
-  };
-}
-
-export function colName(column: number): string {
-  return (
-    (column > 26 ? colName(Math.floor((column - 1) / 26)) : "") +
-    String.fromCharCode(65 + ((column - 1) % 26))
-  );
 }
 
 function argb(node: Element | undefined) {
@@ -114,6 +98,8 @@ type ViewCell = {
   colSpan?: number;
 };
 export type SheetView = {
+  repeatedCells?: Record<string,string>;
+  conditions?: FormatRule[];
   detailExpansion?: {prototype:number;end?:number;extra:number};
   path: string;
   name: string;
@@ -341,7 +327,7 @@ export async function exportWorkbook(original: Blob, sheets: SheetView[], values
   }
   for (const sheet of sheets) {
     const changes = Object.entries({...values[sheet.name], ...manual?.[sheet.name]});
-    if (!changes.length && !sheet.detailExpansion?.extra) continue;
+    if (!changes.length && !sheet.detailExpansion?.extra && !sheet.conditions?.length) continue;
     const xml = parseXml(parts[sheet.path]);
     const data = elements(xml, "sheetData")[0];
     if (sheet.detailExpansion?.extra) {
@@ -454,7 +440,32 @@ export async function exportWorkbook(original: Blob, sheets: SheetView[], values
       text.setAttributeNS("http://www.w3.org/XML/1998/namespace", "xml:space", "preserve");
       text.textContent = value; inline.appendChild(text); cell.insertBefore(inline, cell.firstChild);
     }
+    if(sheet.conditions?.length) writeConditions(parts,xml,sheet.conditions);
     parts[sheet.path] = strToU8(new XMLSerializer().serializeToString(xml));
   }
   return new Blob([new Uint8Array(zipSync(parts))], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
+}
+
+function writeConditions(parts:Record<string,Uint8Array>, xml:Document,rules:FormatRule[]) {
+  const styles=parseXml(parts['xl/styles.xml']);
+  const append=(parent:Element,name:string)=>parent.appendChild(parent.ownerDocument.createElementNS(main,name));
+  function ordered(doc:Document,name:string,later:string[]) {
+    return doc.documentElement.insertBefore(doc.createElementNS(main,name),Array.from(doc.documentElement.children).find(child=>later.includes(child.localName)) ?? null);
+  }
+  const dxfs=elements(styles,'dxfs')[0] ?? ordered(styles,'dxfs',['tableStyles','colors','extLst']);
+  const ids=new Map<string,number>();
+  for(const old of elements(xml,'cfRule')) old.setAttribute('priority',String(Number(old.getAttribute('priority'))+rules.length));
+  rules.forEach((rule,index)=>{
+    let id=ids.get(rule.color);
+    if(id===undefined) {
+      id=dxfs.children.length;ids.set(rule.color,id);
+      const pattern=append(append(append(dxfs,'dxf'),'fill'),'patternFill');
+      append(pattern,'bgColor').setAttribute('rgb','FF'+rule.color.slice(1));
+    }
+    const group=ordered(xml,'conditionalFormatting',['dataValidations','hyperlinks','printOptions','pageMargins','pageSetup','headerFooter','rowBreaks','colBreaks','customProperties','cellWatches','ignoredErrors','smartTags','drawing','legacyDrawing','legacyDrawingHF','drawingHF','picture','oleObjects','controls','webPublishItems','tableParts','extLst']);
+    group.setAttribute('sqref',rule.range);
+    const cf=append(group,'cfRule'); cf.setAttribute('type','expression');cf.setAttribute('dxfId',String(id));cf.setAttribute('priority',String(index+1));
+    append(cf,'formula').textContent=excelCondition(rule);
+  });
+  dxfs.setAttribute('count',String(dxfs.children.length));parts['xl/styles.xml']=strToU8(new XMLSerializer().serializeToString(styles));
 }

@@ -5,6 +5,9 @@ import zhCN from '@univerjs/preset-sheets-core/locales/zh-CN';
 import '@univerjs/preset-sheets-core/lib/index.css';
 import { UniverSheetsDrawingPreset } from '@univerjs/preset-sheets-drawing';
 import drawingCN from '@univerjs/preset-sheets-drawing/locales/zh-CN';
+import { UniverSheetsConditionalFormattingPreset } from '@univerjs/preset-sheets-conditional-formatting';
+import conditionsCN from '@univerjs/preset-sheets-conditional-formatting/locales/zh-CN';
+import '@univerjs/preset-sheets-conditional-formatting/lib/index.css';
 import '@univerjs/preset-sheets-drawing/lib/index.css';
 import { snapshotFromExcel } from './snapshot.mjs';
 import { exportCurrentWorkbook } from './export.mjs';
@@ -17,8 +20,8 @@ window.addEventListener('message', async function open(event) {
   try {
     const { bytes, snapshot, name, readonly } = event.data;
     const data = snapshot ? { snapshot, pictures: [] } : await snapshotFromExcel(bytes, name);
-    const univer = new Univer({ locale: LocaleType.ZH_CN, locales: { [LocaleType.ZH_CN]: mergeLocales(zhCN,drawingCN) } });
-    for (const plugin of [...UniverSheetsCorePreset({ container: 'grid', toolbar: !readonly, disableAutoFocus: true }).plugins,...UniverSheetsDrawingPreset().plugins]) {
+    const univer = new Univer({ locale: LocaleType.ZH_CN, locales: { [LocaleType.ZH_CN]: mergeLocales(zhCN,drawingCN,conditionsCN) } });
+    for (const plugin of [...UniverSheetsCorePreset({ container: 'grid', toolbar: !readonly, disableAutoFocus: true, menu:{'sheet.operation.open.conditional.formatting.panel':{hidden:true}} }).plugins,...UniverSheetsDrawingPreset().plugins,...UniverSheetsConditionalFormattingPreset().plugins]) {
       univer.registerPlugin(...(Array.isArray(plugin) ? plugin : [plugin]));
     }
     const api = FUniver.newAPI(univer);

@@ -48,12 +48,17 @@ test('手动绑定，查核表按行横向填充并在线修订', async () => {
     await page.getByLabel('本行筛选字段').selectOption('item');
     await page.getByLabel('本行筛选值').fill('台账');
     await page.getByRole('button', { name: '确认字段绑定' }).click();
+    await page.getByRole('button',{name:'条件格式',exact:true}).click();
+    await page.getByRole('button',{name:'编辑 F6',exact:true}).click();
+    await page.getByLabel('匹配方式').selectOption('less');await page.getByLabel('比较值').fill('40');
+    await page.getByRole('button',{name:'添加规则'}).click();
     await page.getByRole('button', { name: '保存模板', exact: true }).click();
     await page.getByRole('button', { name: '生成本次报表' }).click();
     const report = page.getByRole('table', { name: '本次报表' });
     const cell = (addr) => report.locator('[data-address="' + addr + '"]');
     await cell('R6').getByText('34', { exact: true }).waitFor();
     assert.equal(await cell('W6').innerText(), '39');
+    assert.equal(await cell('W6').evaluate(element=>element.style.backgroundColor),'rgb(255, 199, 206)');
     assert.equal(await cell('X6').count(), 0);
     assert.equal(await cell('F6').innerText(), '22');
     assert.equal(await cell('F5').innerText(), '改善完成时间');
