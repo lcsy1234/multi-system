@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"testing"
+	"time"
 )
 
 func TestTemplateArchiveAndRunHistory(t *testing.T) {
@@ -80,5 +81,65 @@ func checkArchive(t *testing.T, store Store) {
 	legacy, err := store.Template(ctx, item.ID)
 	if err != nil || legacy.Created != "" || legacy.Importer != "导入人" {
 		t.Fatalf("legacy: %+v %v", legacy, err)
+	}
+}
+
+func TestTemplateFilterStatusAndSplitFields(t *testing.T) {
+	db, err := OpenLocal(filepath.Join(t.TempDir(), "ledger.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	store := Store{db}
+	ctx := context.Background()
+	item := Template{Name: "巡检", Config: json.RawMessage(`{"filterFields":["plant"],"fieldLabels":{"plant":"工厂"}}`)}
+	for i := 0; i < 22; i++ {
+		item.ID = fmt.Sprintf("filter-%02d", i)
+		if i == 21 {
+			item.Config = json.RawMessage(`{}`)
+		}
+		if _, err := store.Save(ctx, item, []byte("file"), "tester", true); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_, err = store.PublishSchedule(ctx, SchedulePublication{TemplateCode: "filter-00", NextAt: time.Now().UTC(), TemplateVersion: 1, WindowHours: 24, Rules: json.RawMessage(`{"splitFields":["plant","line"]}`)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for id, config := range map[string]string{
+		"fixed":   `{"filterFields":["plant","line"],"defaults":{"line":"A"}}`,
+		"cleared": `{"filterFields":["plant"],"defaults":{"plant":" ","removed":"A"}}`,
+		"removed": `{"filterFields":[],"defaults":{"old":"A"}}`,
+	} {
+		_, err := store.Save(ctx, Template{ID: id, Name: "状态边界", Config: json.RawMessage(config)}, []byte("file"), "tester", true)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	for status, id := range map[string]string{"fixed": "fixed", "pending": "cleared", "unconfigured": "removed"} {
+		result, err := store.List(ctx, false, Query{Name: "状态边界", FilterStatus: status, Page: 1, Size: 20})
+		if err != nil || result.Total != 1 || result.Items[0].(Template).ID != id {
+			t.Fatalf("%s: %+v %v", status, result, err)
+		}
+		detail, err := store.Template(ctx, id)
+		if err != nil || detail.FilterStatus != status {
+			t.Fatalf("%s detail: %+v %v", status, detail, err)
+		}
+	}
+	page, err := store.List(ctx, false, Query{FilterStatus: "pending", Name: "巡检", Page: 2, Size: 20})
+	if err != nil || page.Total != 21 || len(page.Items) != 1 {
+		t.Fatalf("second page: %+v %v", page, err)
+	}
+	row := page.Items[0].(Template)
+	if row.ID != "filter-00" || row.FilterStatus != "pending" || len(row.SplitFields) != 2 || row.SplitFields[0].Label != "工厂" || row.SplitFields[1].Label != "line" {
+		t.Fatalf("row: %+v", row)
+	}
+	detail, err := store.Template(ctx, row.ID)
+	if err != nil || len(detail.SplitFields) != 2 || detail.FilterStatus != row.FilterStatus {
+		t.Fatalf("detail: %+v %v", detail, err)
+	}
+	page, err = store.List(ctx, false, Query{Name: "巡检", FilterStatus: "unconfigured", Page: 1, Size: 20})
+	if err != nil || page.Total != 1 || page.Items[0].(Template).ID != "filter-21" {
+		t.Fatalf("legacy: %+v %v", page, err)
 	}
 }

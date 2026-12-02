@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/gogf/gf/v2/os/glog"
+	"github.com/mattn/go-sqlite3"
 	"strings"
 	"time"
 )
@@ -15,21 +16,28 @@ type Store struct{ DB *sql.DB }
 
 var Conflict = errors.New("记录已变更，请刷新后重试")
 
+type SplitField struct {
+	Key   string `json:"key"`
+	Label string `json:"label"`
+}
+
 type Template struct {
-	ID       string          `json:"id"`
-	Name     string          `json:"name"`
-	Filename string          `json:"filename"`
-	Source   string          `json:"source"`
-	Version  int             `json:"version"`
-	Config   json.RawMessage `json:"config,omitempty"`
-	Summary  string          `json:"summary"`
-	Creator  string          `json:"creator"`
-	Created  string          `json:"created"`
-	Updated  string          `json:"updated"`
-	Updater  string          `json:"updater"`
-	Imported string          `json:"imported,omitempty"`
-	Importer string          `json:"importer,omitempty"`
-	Legacy   bool            `json:"legacy,omitempty"`
+	FilterStatus string          `json:"filterStatus"`
+	SplitFields  []SplitField    `json:"splitFields"`
+	ID           string          `json:"id"`
+	Name         string          `json:"name"`
+	Filename     string          `json:"filename"`
+	Source       string          `json:"source"`
+	Version      int             `json:"version"`
+	Config       json.RawMessage `json:"config,omitempty"`
+	Summary      string          `json:"summary"`
+	Creator      string          `json:"creator"`
+	Created      string          `json:"created"`
+	Updated      string          `json:"updated"`
+	Updater      string          `json:"updater"`
+	Imported     string          `json:"imported,omitempty"`
+	Importer     string          `json:"importer,omitempty"`
+	Legacy       bool            `json:"legacy,omitempty"`
 }
 type Run struct {
 	ID           string          `json:"id"`
@@ -45,8 +53,8 @@ type Run struct {
 	Saved        bool            `json:"saved"`
 }
 type Query struct {
-	Name, Source, Creator, Template, Start, End string
-	Page, Size                                  int
+	Name, Source, Creator, Template, Start, End, FilterStatus string
+	Page, Size                                                int
 }
 type Page struct {
 	Items []any `json:"items"`
@@ -55,7 +63,24 @@ type Page struct {
 	Size  int   `json:"pageSize"`
 }
 
-const templateCols = `code,name,filename,source,version,summary,created_name,created_at,updated_name,updated_at,imported_at,importer`
+// The same expression drives the list filter, list rows and template details.
+func (s Store) filterStatusSQL() string {
+	hasDefault := `EXISTS (SELECT 1 FROM jsonb_array_elements_text(config->'filterFields') AS f(key)
+ WHERE trim(config->'defaults'->>f.key) <> '')`
+	if _, local := s.DB.Driver().(*sqlite3.SQLiteDriver); local {
+		hasDefault = `EXISTS (SELECT 1 FROM json_each(config,'$.filterFields') f
+ JOIN json_each(config,'$.defaults') d ON d.key=f.value WHERE trim(d.value) <> '')`
+	}
+	return `CASE WHEN config->'filterFields'->>0 IS NULL THEN 'unconfigured' WHEN ` + hasDefault + ` THEN 'fixed' ELSE 'pending' END`
+}
+
+const splitRuleSQL = `(SELECT r.rules->'splitFields' FROM auto_schedule s JOIN auto_release r ON r.code=s.release_code
+ WHERE s.template_code=report_template.code AND s.is_deleted=false AND r.is_deleted=false)`
+
+func (s Store) templateCols() string {
+	return `code,name,filename,source,version,summary,created_name,created_at,updated_name,updated_at,imported_at,importer,` + s.filterStatusSQL() + "," + splitRuleSQL + ",config->'fieldLabels'"
+}
+
 const runCols = `code,name,template_code,template_name,template_version,source,filters,take_count,filled,created_at,workbook IS NOT NULL`
 
 type scanner interface{ Scan(...any) error }
@@ -63,17 +88,40 @@ type scanner interface{ Scan(...any) error }
 func templateRow(row scanner, detail bool) (Template, error) {
 	var item Template
 	var created, imported, importer sql.NullString
-	args := []any{&item.ID, &item.Name, &item.Filename, &item.Source, &item.Version, &item.Summary, &item.Creator, &created, &item.Updater, &item.Updated, &imported, &importer}
+	var splitKeys, labels sql.NullString
+	args := []any{&item.ID, &item.Name, &item.Filename, &item.Source, &item.Version, &item.Summary, &item.Creator, &created, &item.Updater, &item.Updated, &imported, &importer, &item.FilterStatus, &splitKeys, &labels}
 	var config string
 	if detail {
 		args = append(args, &config)
 	}
-	err := row.Scan(args...)
+	if err := row.Scan(args...); err != nil {
+		return item, err
+	}
+	var keys []string
+	var names map[string]string
+	if splitKeys.Valid {
+		if err := json.Unmarshal([]byte(splitKeys.String), &keys); err != nil {
+			return item, err
+		}
+	}
+	if labels.Valid && len(keys) > 0 {
+		if err := json.Unmarshal([]byte(labels.String), &names); err != nil {
+			return item, err
+		}
+	}
+	item.SplitFields = make([]SplitField, 0, len(keys))
+	for _, key := range keys {
+		label := names[key]
+		if label == "" {
+			label = key
+		}
+		item.SplitFields = append(item.SplitFields, SplitField{Key: key, Label: label})
+	}
 	item.Created = created.String
 	item.Imported = imported.String
 	item.Importer = importer.String
 	item.Config = json.RawMessage(config)
-	return item, err
+	return item, nil
 }
 func runRow(row scanner) (Run, error) {
 	var item Run
@@ -84,7 +132,7 @@ func runRow(row scanner) (Run, error) {
 }
 func (s Store) List(ctx context.Context, runs bool, q Query) (Page, error) {
 	glog.Infof(ctx, "report ledger List")
-	table, cols, order := "report_template", templateCols, "updated_at"
+	table, cols, order := "report_template", s.templateCols(), "updated_at"
 	if runs {
 		table, cols, order = "report_run", runCols, "created_at"
 	}
@@ -101,6 +149,7 @@ func (s Store) List(ctx context.Context, runs bool, q Query) (Page, error) {
 	if runs {
 		add("LOWER(template_name) LIKE LOWER('%%' || $%d || '%%')", q.Template)
 	} else {
+		add(s.filterStatusSQL()+" = $%d", q.FilterStatus)
 		add("LOWER(source) LIKE LOWER('%%' || $%d || '%%')", q.Source)
 		add("LOWER(created_name) LIKE LOWER('%%' || $%d || '%%')", q.Creator)
 	}
@@ -135,7 +184,7 @@ func (s Store) List(ctx context.Context, runs bool, q Query) (Page, error) {
 }
 func (s Store) Template(ctx context.Context, id string) (Template, error) {
 	glog.Infof(ctx, "report ledger Template")
-	return templateRow(s.DB.QueryRowContext(ctx, "SELECT "+templateCols+",config FROM report_template WHERE is_deleted=false AND code=$1", id), true)
+	return templateRow(s.DB.QueryRowContext(ctx, "SELECT "+s.templateCols()+",config FROM report_template WHERE is_deleted=false AND code=$1", id), true)
 }
 func (s Store) Save(ctx context.Context, item Template, original []byte, actor string, create bool) (int, error) {
 	glog.Infof(ctx, "report ledger Save")

@@ -27,7 +27,7 @@ test('动态列从 168 条中默认截取 100 条，自定义跨页条数后导�
     await field.fill('exec_value'); await field.press('Enter');
     await page.getByRole('button',{name:'确认字段绑定'}).click();
     await page.getByRole('button',{name:'保存模板',exact:true}).click();
-    await page.getByRole('button',{name:'巡检数据源',exact:true}).click();
+    await page.getByRole('button',{name:'固定筛选',exact:true}).click();
     const take = page.getByLabel('本次截取条数',{exact:true});
     assert.equal(await take.inputValue(),'100');
     for (const requested of [100,5,123,200]) {

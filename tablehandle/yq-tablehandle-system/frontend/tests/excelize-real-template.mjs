@@ -39,7 +39,7 @@ test('真实动态列模板：八条记录经 Go 生成，固定签字栏及样�
       await button('确认字段绑定').click();
     }
     await button('保存模板').click();
-    await button('巡检数据源').click();
+    await button('固定筛选').click();
     const take=page.getByLabel('本次截取条数',{exact:true});
     const generatedResponse=page.waitForResponse(response=>response.url().endsWith('/api/column-reports') && response.request().postDataJSON().take===8);
     await take.fill('8');await take.press('Tab');

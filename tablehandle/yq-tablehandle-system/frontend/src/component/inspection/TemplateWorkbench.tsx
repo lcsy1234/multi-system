@@ -683,7 +683,15 @@ export default function TemplateWorkbench({ online = false, section, onSection }
         <section className="desk-panel desk-result" ref={resultPanel} aria-label="生成的完整报表">
           <h3>本次报表 · {report.name}</h3>
           {online && report.list && <details><summary>核对回填明细（{report.list.rows.length} 条）</summary><Table size="small" scroll={{x:true}} pagination={{pageSize:10,showSizeChanger:false}} rowKey="id" dataSource={report.list.rows.map((row,id)=>({...row,id}))} columns={report.list.columns.map((title,index)=>({title,key:index,dataIndex:String(index)}))}/></details>}
-          {online ? <><p>{report.notes.join('；')}</p>{!!report.missing.length && <p>缺少值：{report.missing.join('、')}</p>}<OnlineWorkbook key={`${report.url}:${accepted}`} name={report.name} url={report.url} readonly={!accepted} runId={accepted?runMeta.current?.id:undefined} /></> : <ReportEditor key={report.url} report={report} initialIndex={reportIndex} />}
+          {online ? <>
+            <p>{report.notes.join('；')}</p>
+            {report.missing.length > 0 && (
+              <details key={report.url}>
+                <summary>缺少值（{report.missing.length} 项）</summary>
+                <p className={styles.missingLocations}>{report.missing.join('、')}</p>
+              </details>
+            )}
+            <OnlineWorkbook key={`${report.url}:${accepted}`} name={report.name} url={report.url} readonly={!accepted} runId={accepted?runMeta.current?.id:undefined} /></> : <ReportEditor key={report.url} report={report} initialIndex={reportIndex} />}
         </section>
       )}
     </section>

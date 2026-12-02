@@ -80,7 +80,11 @@ func BindLedger(server *ghttp.Server, db *sql.DB) {
 					}
 				}
 			}
-			return store.List(req.Context(), runs, ledger.Query{Name: query.Get("name"), Source: query.Get("source"), Creator: query.Get("creator"), Template: query.Get("template"), Start: query.Get("start"), End: query.Get("end"), Page: page, Size: size})
+			status := query.Get("filterStatus")
+			if status != "" && (runs || (status != "fixed" && status != "pending" && status != "unconfigured")) {
+				return nil, badLedger
+			}
+			return store.List(req.Context(), runs, ledger.Query{FilterStatus: status, Name: query.Get("name"), Source: query.Get("source"), Creator: query.Get("creator"), Template: query.Get("template"), Start: query.Get("start"), End: query.Get("end"), Page: page, Size: size})
 		}))
 	}
 	group.GET("/report-templates/:id", ledgerHandler(func(req *ghttp.Request, id string) (any, error) { return store.Template(req.Context(), id) }))

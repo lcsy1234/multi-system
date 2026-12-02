@@ -2,4 +2,15 @@
 .filters { display:flex; align-items:flex-end; flex-wrap:wrap; gap:14px 20px; border-bottom:1px solid #e6ebe7; padding-bottom:18px; }
 .filters label { display:grid; gap:5px; min-width:150px; }
 .tools { margin:18px 0 12px; }
-.id { display:block; color:#65756c; font-size:11px; }
+.muted { color: #727c76; }
+.tags { display: flex; flex-wrap: wrap; gap: 4px; min-width: 0; }
+.tags :global(.ant-tag) { max-width: 100%; margin: 0; font-size: 12px; white-space: normal; overflow-wrap: anywhere; }
+.detail { color: #26352d; overflow-wrap: anywhere; }
+.detail h3 { margin: 20px 0 12px; font-size: 15px; }
+.detail h3:first-child { margin-top: 0; }
+.detail :global(.ant-descriptions-item-label) { min-width: 94px; color: #626e67; }
+.detail details { margin-top: 14px; padding: 12px; border: 1px solid #dde5df; border-radius: 6px; background: #fafcfb; color: inherit; }
+.detail summary { cursor: pointer; font-weight: 600; }
+.detail table { width: 100%; table-layout: fixed; margin-top: 10px; border-collapse: collapse; }
+.detail th, .detail td { padding: 7px; white-space: normal; text-align: left; border-bottom: 1px solid #e1e6e3; }
+.detail th:last-child { width: 50%; }

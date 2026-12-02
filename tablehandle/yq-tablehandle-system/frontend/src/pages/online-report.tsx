@@ -22,6 +22,6 @@ export default function OnlineReport() {
   const [section, setSection] = useState<ReportSection>('模板列表');
   const [legacy,setLegacy]=useState(false);
   return <main className={styles.page}><div className="eyebrow">工厂工作台 / 智能填报</div><h1>在线表格填报</h1>
-    <div className={styles.layout}><nav aria-label="填报模块">{sections.map(item => <button key={item} aria-current={section === item ? 'page' : undefined} onClick={() => setSection(item)}>{item}</button>)}</nav>
+    <div className={styles.layout}><nav aria-label="填报模块">{sections.map(item => <button key={item} aria-current={section === item ? 'page' : undefined} onClick={() => setSection(item)}>{item === '巡检数据源' ? '固定筛选' : item}</button>)}</nav>
       <div className={styles.content}><div hidden={section === '报表记录' || section === '自动巡检计划'}><TemplateWorkbench online section={section} onSection={setSection}/></div>{section === '自动巡检计划' && <AutomationSchedule />}{section==='报表记录' && <div hidden={!legacy}>{legacy&&<><Button onClick={()=>setLegacy(false)}>返回服务端报表记录</Button><LegacyHistory/></>}</div>}<div hidden={section!=='报表记录'||legacy}><ArchiveTable runs active={section==='报表记录'&&!legacy} onLegacy={()=>setLegacy(true)}/></div></div></div></main>;
 }

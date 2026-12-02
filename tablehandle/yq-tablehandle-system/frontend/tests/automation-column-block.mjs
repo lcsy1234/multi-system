@@ -44,7 +44,7 @@ test('浏览器配置双列块，手动出表与自动预览保留合并、公�
     await button('保存模板').click();
     assert.ok((await saved).ok());
     const rendering = page.waitForResponse(response => response.url().endsWith('/api/column-reports') && response.request().postDataJSON().sheets[0].rule.mode === 'block');
-    await button('巡检数据源').click();
+    await button('固定筛选').click();
     const first = await rendering;
     assert.ok(first.ok(), await first.text());
     await button('采用本次结果').click();
