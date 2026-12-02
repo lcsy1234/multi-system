@@ -4,3 +4,9 @@
 .fieldSearch { width: 320px; max-width: 100%; }
 .fieldSearch :global(.ant-select-selection-item) { pointer-events: none; }
 .previewScroll { max-height: 240px; overflow: auto; }
+.filterBar, .filterGroups { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: end; }
+.filterBar > label { flex: 0 1 16rem; min-width: 0; }
+.filterBar.filterBar > label + label { margin-top: 0; }
+.filterGroups > .filterRow { flex: 0 1 32rem; max-width: 100%; }
+.filterGroups .filterRow > div { flex: 1 1 9rem; }
+.filterGroups .fieldSearch, .filterGroups .filterValue { width: 100%; }

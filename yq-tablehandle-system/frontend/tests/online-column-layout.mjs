@@ -29,12 +29,12 @@ test('非标准动态列：框选、按批次和编码预览、重开、导出�
     const preview=page.getByRole('table',{name:'动态列样本预览'});
     assert.deepEqual(await preview.locator('td').allTextContents(),['Y','X','6','7','15','—']);
     await button('确认采用规则').click();await button('条件格式').click();
-    await button('编辑 C3').click();await button('推荐规则').click();
+    await button('编辑 C3').click();await page.getByLabel('本批候选值').getByText(/批次 Y 的项目 P 有多条记录/).waitFor();
     assert.equal(await page.getByRole('button',{name:'移除规则'}).count(),0);
     await page.getByLabel('匹配方式').selectOption('greater');await page.getByLabel('比较值').fill('6');await button('添加规则').click();
     await button('保存模板').click();await page.getByText('已保存到本浏览器').waitFor();
-    await page.reload();const take=page.getByLabel('本次截取条数',{exact:true});await take.fill('4');await take.press('Tab');
-    await button('生成本次报表').click();await page.getByText(/按巡检批次生成 2 列，未配置项目 1 条/).waitFor();
+    await page.reload();await button('巡检数据源').click();const take=page.getByLabel('本次截取条数',{exact:true});await take.fill('4');await take.press('Tab');
+    await page.getByText(/按巡检批次生成 2 列，未配置项目 1 条/).waitFor();await button('采用本次结果').click();
     const editor=await page.locator('iframe[title="在线报表"]').elementHandle();
     const frame=await editor.contentFrame();
     await frame.waitForFunction(()=>Array.from(document.querySelectorAll('canvas')).some(canvas=>{
@@ -48,10 +48,10 @@ test('非标准动态列：框选、按批次和编码预览、重开、导出�
     const exported=new ExcelJS.Workbook();await exported.xlsx.readFile(await (await download).path());const sheet=exported.worksheets[0];
     assert.equal(sheet.conditionalFormattings[0].ref,'C3:D3');assert.match(sheet.conditionalFormattings[0].rules[0].formulae[0],/C3>6/);
     assert.deepEqual(['C2','E2','D2','C3','D3','C4'].map(key=>sheet.getCell(key).value),['Y','保留','X','6','7','15']);assert.ok(!sheet.getCell('D4').value);
-    await take.fill('5');await take.press('Tab');await button('生成本次报表').click();await page.getByRole('alert').filter({hasText:'批次 Y 的项目 P 有多条记录'}).waitFor();
-    await page.locator('summary').filter({hasText:'模板校对'}).click();await button('绑定变量').click();await button('配置动态列').click();
+    await take.fill('5');await take.press('Tab');await page.getByText(/批次 Y 的项目 P 有多条记录/).waitFor();
+    await button('调整动态列排版').click();
     await page.getByLabel('一列代表什么').selectOption('record');await pick('列头字段','批次');await pick('第 3 行字段','项目');await pick('第 4 行字段','读数');
     await button('预览前 3 条记录').click();assert.deepEqual(await preview.locator('td').allTextContents(),['Y','X','Y','T','P','P','15','7','6']);
-    await button('确认采用规则').click();await button('保存模板').click();await button('生成本次报表').click();await page.getByText(/按记录生成 5 列/).waitFor();
+    await button('确认采用规则').click();await page.getByText(/按记录生成 5 列/).waitFor();await button('保存为模板规则').click();
   } finally {await browser.close();}
 });

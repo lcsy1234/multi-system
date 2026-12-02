@@ -22,16 +22,32 @@ test('735 条命中跨页导出，每行字段对应同一条明细，表尾顺�
     await page.goto(process.env.WORKBENCH_URL || 'http://127.0.0.1:5175');
     await page.getByLabel('导入 XLSX 原件').setInputFiles({name:'巡检.xlsx',mimeType:'application/octet-stream',buffer:Buffer.from(zipSync(parts))});
     await page.getByRole('button',{name:'绑定变量',exact:true}).click();
+    await page.getByRole('button',{name:'数据预览',exact:true}).click();
+    const samples=page.getByRole('region',{name:'当前筛选数据'});
+    await samples.getByLabel('搜索字段或样例').fill('项目17');
+    const record=samples.getByRole('row').filter({has:samples.page().getByRole('cell',{name:'项目17',exact:true})});
+    await record.getByRole('cell',{name:'17',exact:true}).waitFor();
+    assert.equal(await samples.getByRole('row').count(),2);
+    await samples.getByLabel('搜索字段或样例').fill('exec_value');
+    assert.deepEqual(await samples.getByRole('columnheader').allTextContents(),['序号','实际值']);
+    await page.getByRole('button',{name:'数据预览',exact:true}).click();
     for (const [index,address] of ['A2','B2'].entries()) {
       await page.getByRole('button',{name:`编辑 ${address}`,exact:true}).click();
       const field=page.getByRole('combobox',{name:'绑定来源字段'});
-      await field.fill(fields[index].key);
+      await field.fill(index ? fields[index].key : '项目17');
       await field.press('Enter');
       await page.getByRole('button',{name:'确认字段绑定'}).click();
     }
     await page.getByRole('button',{name:'条件格式',exact:true}).click({timeout:3000});
     const panel=page.getByRole('region',{name:'模板条件格式'});
-    await panel.getByLabel('应用区域').fill('A3');await panel.getByRole('button',{name:'推荐规则'}).click();
+    await panel.getByLabel('应用区域').fill('A2');
+    await panel.getByText(/数据来源：明细 · 执行项目/).waitFor();
+    await panel.getByRole('button',{name:'项目17',exact:true}).click();
+    await panel.getByText('本批命中 1 格').waitFor();
+    const trial=panel.getByRole('table',{name:'条件试色预览'});
+    assert.equal(await trial.locator('[data-address="A19"]').evaluate(cell=>getComputedStyle(cell).backgroundColor),'rgb(255, 199, 206)');
+    await panel.getByLabel('比较值').fill('不合格');await panel.getByText('本批命中 0 格').waitFor();
+    await panel.getByLabel('应用区域').fill('A3');
     assert.equal(await panel.getByRole('button',{name:'移除规则'}).count(),0);
     await panel.getByLabel('比较值').fill('记录人：');await panel.getByLabel('背景色').selectOption('#C6EFCE');
     await panel.getByRole('button',{name:'添加规则'}).click();

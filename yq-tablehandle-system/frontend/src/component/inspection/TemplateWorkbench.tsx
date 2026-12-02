@@ -2,7 +2,7 @@ import { useContext, useEffect, useMemo, useRef, useState } from "react";
 import { RequestContext } from '../../service';
 import { generateColumnWorkbook } from '../../services/columnReport';
 import { recommendationLabels } from "../../hooks/useBindingRecommendations";
-import { executionField, reportRecordLimit, sourceDay, type SourceMeta } from "../../services/inspectionStore";
+import { displayValue, executionField, reportRecordLimit, sourceDay, type SourceMeta } from "../../services/inspectionStore";
 import { fillDynamicRows } from "../../utils/dynamicReport";
 import { detailRowNumber, fillDetailRows } from '../../utils/inspectionDetailRows';
 import { inspectionMatrix, matrixSlot, fillInspectionMatrix } from '../../utils/inspectionMatrix';
@@ -28,10 +28,12 @@ import MappingSuggestions from './MappingSuggestions';
 import DetailBandSettings from './DetailBandSettings';
 import {recordPrefix} from '../../utils/recordPrefix';
 import OnlineWorkbook from './OnlineWorkbook';
-import ConditionPanel from './ConditionPanel';
+import ConditionPanel, {type ConditionSample} from './ConditionPanel';
+import FieldSamples from './FieldSamples';
 import {expandConditions} from '../../utils/reportConditions';
 import ColumnLayoutSettings from './ColumnLayoutSettings';
 import {renderColumnLayout} from '../../utils/columnLayout';
+import {columnConditionSample} from '../../utils/columnConditionSample';
 import type { ReportSection } from '../../pages/online-report';
 
 export default function TemplateWorkbench({ online = false, section, onSection }: { online?: boolean; section?: ReportSection; onSection?: (section:ReportSection)=>void }) {
@@ -49,6 +51,13 @@ export default function TemplateWorkbench({ online = false, section, onSection }
   const [conditionRange,setConditionRange]=useState('A1');
   const compare = previewMode === "compare";
   const showBindings = previewMode === "bindings";
+  const [showData,setShowData]=useState(false);
+  const canPreviewData = showBindings || previewMode === 'conditions';
+  function switchMode(mode: typeof previewMode) {
+    if (!leaveCell()) return;
+    setShowData(false);
+    setPreviewMode(mode);
+  }
   const [report, setReport] = useState<GeneratedReport>();
   useEffect(() => () => { if (report) URL.revokeObjectURL(report.url); }, [report]);
   const [reportIndex, setReportIndex] = useState(0);
@@ -87,6 +96,7 @@ export default function TemplateWorkbench({ online = false, section, onSection }
     setSessionLayouts(undefined);
     setIndex(0);
     setPreviewMode("draft");
+    setShowData(false);
     setReport(undefined);
     setEdit(undefined);
     setDirty(false);
@@ -129,6 +139,8 @@ export default function TemplateWorkbench({ online = false, section, onSection }
   const fieldLabels = useMemo(() => view ? recommendationLabels(view,draft?.edits[view.name]) : {}, [view,draft?.edits]);
   const destination=edit && view && bindingTargets(view,[edit.address],draft?.edits[view.name]).get(edit.address);
   const dynamic=Object.values(draft?.repeats ?? {}).some(rules=>Object.keys(rules).length);
+  const sampleRows=useMemo(()=>selection?.rows.slice(0, online && (dynamic || detailMode || matrixMode) ? take ?? 0 : undefined) ?? [],[selection,online,dynamic,detailMode,matrixMode,take]);
+  const sampleFields=useMemo(()=>(sourceMeta?.fields ?? []).map((field,index)=>({...field,samples:[...new Set(sampleRows.map(row=>displayValue(field.key,row.values[index] ?? '')).filter(value=>value.trim()))]})),[sourceMeta,sampleRows]);
   const filterFields = useMemo(() => draft?.filterFields ?? [], [draft?.filterFields]);
   function selectCell(address: string, text: string) {
     if (!draft || !leaveCell()) return;
@@ -188,6 +200,13 @@ export default function TemplateWorkbench({ online = false, section, onSection }
     const prefix=bounded ? await recordPrefix(selection,target,selection.loadRows) : selection;
     const detailRecords=prefix.rows;
     const all=online ? prefix : {count:selection.count,rows:prefix.rows.slice(0,reportRecordLimit)};
+    const {values,missing,result}=await renderBatch(sheets,draft,selection,detailRecords,all,online ? take ?? reportRecordLimit : reportRecordLimit);
+    if ((matrixMode || detailMode) && !all.count) result.notes.push('无匹配明细');
+    if(online && bounded) result.notes.push(`命中 ${selection.count} 条，本次截取前 ${target} 条。`);
+    else if (matrixMode && all.count > reportRecordLimit) result.notes.push(`动态列命中 ${all.count} 条，本次仅填入前 ${reportRecordLimit} 条。`);
+    await exportBatch(draft,selection,detailRecords,bounded,result,values,missing,current);
+  }
+  async function renderBatch(sheets:SheetView[],draft:TemplateDraft,selection:SourceSelection,detailRecords:SourceSelection['rows'],all:Pick<SourceSelection,'count'|'rows'>,limit:number) {
     const results = sheets.map(sheet => layouts?.[sheet.name] || matrices.get(sheet.name) || detailRows.get(sheet.name) ? {values:{...draft.edits[sheet.name]}, missing:[] as string[]} : filled(sheet));
     const values = Object.fromEntries(sheets.map((sheet, pos) => [sheet.name, results[pos].values]));
     const missing = results.flatMap(result => result.missing);
@@ -249,12 +268,35 @@ export default function TemplateWorkbench({ online = false, section, onSection }
         missing.push(`${sheet.name} ${slot.address}（未绑定来源字段）`);
       }
     }
-    const result=await fillDynamicRows(sheets.filter(sheet=>!rendered.has(sheet.name)),draft,{...selection,...all},targets,values,missing,resolveBinding,online ? take ?? reportRecordLimit : reportRecordLimit);
+    const result=await fillDynamicRows(sheets.filter(sheet=>!rendered.has(sheet.name)),draft,{...selection,...all},targets,values,missing,resolveBinding,limit);
     result.sheets = sheets.map(sheet => rendered.get(sheet.name) ?? result.sheets.find(item=>item.name===sheet.name)!);
     result.notes.push(...columnNotes);
-    if ((matrixMode || detailMode) && !all.count) result.notes.push('无匹配明细');
-    if(online && bounded) result.notes.push(`命中 ${selection.count} 条，本次截取前 ${target} 条。`);
-    else if (matrixMode && all.count > reportRecordLimit) result.notes.push(`动态列命中 ${all.count} 条，本次仅填入前 ${reportRecordLimit} 条。`);
+    return {result,values,missing};
+  }
+  const [sample,setSample]=useState<ConditionSample>();
+  const [sampleError,setSampleError]=useState('');
+  useEffect(()=>{
+    let active=true;
+    setSample(undefined);setSampleError('');
+    if(previewMode==='conditions' && selection && draft && view && sampleRows.length){
+      const batch={rows:sampleRows,count:sampleRows.length};
+      const local={...selection,queryRow:async(key:string,value:string,size=sampleRows.length,offset=0)=>{const pos=selection.meta.fields.findIndex(field=>field.key===key);const rows=sampleRows.filter(row=>row.values[pos]===value);return {rows:rows.slice(offset,offset+size),count:rows.length};}};
+      renderBatch([view],draft,local,sampleRows,batch,sampleRows.length).then(({result,values})=>{
+        if(!active)return;
+        const rendered=result.sheets[0],layout=layouts?.[view.name];
+        if(layout){
+          const first=coords(layout.start),last=coords(layout.end);
+          const columns=Array.from({length:last.col-first.col},(_,index)=>first.col+1+index).concat(Array.from({length:rendered.widths.length-view.widths.length},(_,index)=>view.widths.length+1+index));
+          setSample(columnConditionSample(view,rendered,values[view.name],layout.start,layout.end,columns));
+        }else if(online && matrix){
+          const columns=[2,...Object.entries(rendered.repeatedCells ?? {}).filter(([,anchor])=>anchor===`B${matrix.header}`).map(([address])=>coords(address).col)];
+          setSample(columnConditionSample(view,rendered,values[view.name],`A${matrix.header}`,`${colName(1+matrix.times.length)}${Math.max(...matrix.lines.keys())}`,columns));
+        }else setSample({sheet:rendered,values:values[view.name]});
+      },error=>{if(active)setSampleError(String(error));});
+    }
+    return ()=>{active=false;};
+  },[previewMode,selection,draft,view,sampleRows,layouts,sourceMeta]);
+  async function exportBatch(draft:TemplateDraft,selection:SourceSelection,detailRecords:SourceSelection['rows'],bounded:boolean,result:Awaited<ReturnType<typeof fillDynamicRows>>,values:Record<string,Record<string,string>>,missing:string[],current:()=>boolean) {
     let original = draft.original;
     const backendLayouts = {...layouts};
     const backendFields = [...selection.meta.fields];
@@ -333,6 +375,17 @@ export default function TemplateWorkbench({ online = false, section, onSection }
     const timer=window.setTimeout(()=>{setReportError(''); void autoGenerate.current(()=>current).catch(error=>{if(current)setReportError(String(error));});},350);
     return ()=>{current=false;window.clearTimeout(timer);};
   },[section,draft,selection,take,sessionLayouts,generationBlocker,report,accepted,refresh]);
+  function conditionSource(address:string) {
+    if(!view || !/^[A-Z]{1,3}[1-9]\d{0,6}$/.test(address)) return '';
+    const point=coords(address),layout=layouts?.[view.name];
+    const mapped=bindings.find(([bound])=>targets.get(view.name)?.get(bound)===address)?.[1];
+    let field=mapped;
+    if(matrix && point.col>1) field=draft?.bindings?.[view.name]?.[matrixSlot(matrix,address) ?? ''] ?? mapped;
+    if(layout){const start=coords(layout.start),end=coords(layout.end);if(point.col>start.col && point.col<=end.col && point.row>=start.row && point.row<=end.row)field=point.row===start.row?layout.header:layout.mode==='batch'?layout.value:layout.lines[point.row];}
+    const detail=detailRows.get(view.name) ?? 0;
+    const prefix=(matrix && matrixSlot(matrix,address)) || (detail && point.row>=detail && point.row<=(bands?.[view.name]?.end ?? detail)) ? '明细 · ' : '';
+    return field ? prefix+(typeof field==='string'?sourceMeta?.fields.find(item=>item.key===field)?.label ?? field:'公式') : '';
+  }
   return (
     <div className={chatOpen ? styles.withChat : undefined}>
     <InspectionChat key={draft?.id} open={chatOpen} setOpen={setChatOpen} context={{
@@ -414,14 +467,17 @@ export default function TemplateWorkbench({ online = false, section, onSection }
                   ))}
                 </select>
               </label>
-            <Button htmlType="button" onClick={() => leaveCell() && setPreviewMode(compare ? "draft" : "compare")}>
+            <div className={styles.previewToolbar}>
+            <Button htmlType="button" onClick={() => switchMode(compare ? "draft" : "compare")}>
               {compare ? "返回草稿预览" : "对照原件"}
             </Button>{" "}
-            <Button htmlType="button" aria-expanded={showBindings} onClick={() => leaveCell() && setPreviewMode(showBindings ? "draft" : "bindings")}>
+            <Button htmlType="button" aria-expanded={showBindings} onClick={() => switchMode(showBindings ? "draft" : "bindings")}>
               {showBindings ? "收起绑定变量" : "绑定变量"}
             </Button>
-            <Button aria-expanded={previewMode==='conditions'} onClick={()=>leaveCell() && setPreviewMode(previewMode==='conditions'?'draft':'conditions')}>条件格式</Button>
-            {previewMode==='conditions' && <ConditionPanel key={`${draft.id}:${view.name}`} sheet={view} labels={fieldLabels} range={conditionRange} setRange={setConditionRange} rules={draft.conditions?.[view.name] ?? []} onChange={rules=>{setDraft({...draft,conditions:{...draft.conditions,[view.name]:rules}});setDirty(true);}}/>}
+            <Button aria-expanded={previewMode==='conditions'} onClick={()=>switchMode(previewMode==='conditions'?'draft':'conditions')}>条件格式</Button>
+            {canPreviewData && <Button className={styles.dataToggle} aria-expanded={showData} onClick={()=>setShowData(open=>!open)}>数据预览</Button>}
+            </div>
+            {previewMode==='conditions' && <ConditionPanel key={`${draft.id}:${view.name}`} sheet={view} sample={sample} sampleError={sampleError} count={sampleRows.length} total={selection?.count ?? 0} source={conditionSource(conditionRange.split(':')[0])} range={conditionRange} setRange={setConditionRange} rules={draft.conditions?.[view.name] ?? []} onChange={rules=>{setDraft({...draft,conditions:{...draft.conditions,[view.name]:rules}});setDirty(true);}}/>}
             {showBindings && <section aria-label="绑定变量预览" className={styles.horizontalScroll}>
               {online && sourceMeta && <><p>{layouts?.[view.name] ? `已确认：${layouts[view.name].mode==='batch'?'一次巡检一列':'一条记录一列'}，区域 ${layouts[view.name].start}:${layouts[view.name].end}` : matrix ? '已识别标准动态列：一条记录一列。' : '非标准动态列模板：请框选区域并确认一列代表什么。'}</p><Button onClick={()=>setConfiguringColumns(true)}>配置动态列</Button> {layouts?.[view.name] && <Button onClick={()=>{const next={...layouts};delete next[view.name];setDraft({...draft,columnLayouts:next});setDirty(true);}}>恢复自动识别</Button>}
               </>}
@@ -436,14 +492,12 @@ export default function TemplateWorkbench({ online = false, section, onSection }
                   .map(([address,labels]) => [address,labels.join(' / ')]))}
                 onAccept={accepted => {setDraft({...draft,bindings:{...draft.bindings,[view.name]:{...accepted,...draft.bindings?.[view.name]}}}); setDirty(true);}} />}
               <h3>{view.name} · 已绑定 {bindings.length} 个单元格</h3>
-              {matrix && <p>第一列保留项目名称，每条记录向右填一列。{online ? '填报数量由「本次截取条数」决定。' : `最多 ${reportRecordLimit} 条。`}</p>}
-              <p>在数据源设置筛选条件，在模板中手动绑定来源字段。未绑定的变量留空。</p>
-              {layouts?.[view.name] ? <p>选区内按已确认的动态列规则填报；修改行与字段的对应关系请点「配置动态列」。</p> : !bindings.length ? <p>当前工作表还没有已确认的绑定。点击草稿单元格，选择来源字段后点「确认字段绑定」。</p> : <>
+              {layouts?.[view.name] ? <p>选区内按已确认的动态列规则填报；修改行与字段的对应关系请点「配置动态列」。</p> : !bindings.length ? <p>当前工作表还没有已确认的绑定。点击草稿单元格，选择来源字段后点「确认字段绑定」。</p> : !matrix && <>
                 <p>{!selection ? "等待后端返回巡检记录。" :
-                  `${selection.meta.name} · ${detailRows.get(view.name) ? `命中 ${selection.count} 条，按对应字段逐行填入。` : matrix ? `命中 ${selection.count} 条，每条记录按执行时间展开一列。` : selection.row ? `任务 ${selection.row.code}` : selection.count ? `命中 ${selection.count} 条，请用筛选条件缩小范围到一条再预览取值。` : "未找到记录，请核对。"}`}</p>
+                  `${selection.meta.name} · ${detailRows.get(view.name) ? `命中 ${selection.count} 条，按对应字段逐行填入。` : selection.row ? `任务 ${selection.row.code}` : selection.count ? `命中 ${selection.count} 条，请用筛选条件缩小范围到一条再预览取值。` : "未找到记录，请核对。"}`}</p>
               </>}
             </section>}
-            {online && previewMode === 'draft' ? (previewFile ? <OnlineWorkbook key={draft.id} file={previewFile} name={draft.name} readonly /> : <p role="status">{previewError || '正在准备模板预览…'}</p>) : <div className={`template-preview${compare ? " comparing" : ""}`}>
+            {online && previewMode === 'draft' ? (previewFile ? <OnlineWorkbook key={draft.id} file={previewFile} name={draft.name} readonly /> : <p role="status">{previewError || '正在准备模板预览…'}</p>) : <div className={`template-preview${compare ? " comparing" : showData ? ` ${styles.withSamples}` : ""}`}>
               <Sheet
                 view={{...view,conditions:draft.conditions?.[view.name]}}
                 label="模板草稿"
@@ -455,6 +509,7 @@ export default function TemplateWorkbench({ online = false, section, onSection }
                 onEdit={previewMode === "draft" ? undefined : previewMode==='conditions'?setConditionRange:selectCell}
               />
               {compare && <Sheet view={view} label="原件" onEdit={selectCell} />}
+              {canPreviewData && showData && <FieldSamples fields={selection?.meta.fields ?? []} rows={sampleRows} total={selection?.count ?? 0}/>}
             </div>}
             {edit && compare && (
               <div>
@@ -508,12 +563,12 @@ export default function TemplateWorkbench({ online = false, section, onSection }
                       disabled={busy}
                       value={binding}
                       onChange={setBinding}
-                      filterOption={(query, option) => (option?.label ?? "").toLowerCase().includes(query.trim().toLowerCase())}
+                      filterOption={(query, option) => [option?.label ?? '',...(option?.samples ?? [])].some(text=>text.toLowerCase().includes(query.trim().toLowerCase()))}
                       notFoundContent="没有匹配的字段"
                       options={[
-                        { value: "", label: "不绑定" },
-                        { value: "=formula", label: "使用公式" },
-                        ...sourceMeta.fields.map(field => ({ value: field.key, label: `${field.label} · ${field.key}` })),
+                        { value: "", label: "不绑定", samples: [] },
+                        { value: "=formula", label: "使用公式", samples: [] },
+                        ...sampleFields.map(field => ({ value: field.key, label: `${field.label} · ${field.key}`,samples:field.samples })),
                       ]}
                     />
                     {binding === "=formula" && <FormulaEditor key={`${draft.id}:${view.name}:${edit.address}`} cache={formulaRecommendations.current} fieldLabel={fieldLabels[edit.address]?.join(" / ") || templateFieldName(view,edit.address,edit.text,draft.edits[view.name],true)} formula={formula} setFormula={setFormula} fields={sourceMeta.fields} preview={formulaPreview} />}

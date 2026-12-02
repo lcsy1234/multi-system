@@ -12,9 +12,14 @@ function bounds(range:string) {
   return {from,to};
 }
 
-export function validateRule(rule:FormatRule, sheet:SheetView):void {
-  const {to}=bounds(rule.range);
+export function rangeBounds(range:string,sheet:SheetView) {
+  const area=bounds(range),{to}=area;
   if(to.row>sheet.rows.length || to.col>sheet.widths.length) throw Error('应用区域超出当前模板');
+  return area;
+}
+
+export function validateRule(rule:FormatRule, sheet:SheetView):void {
+  rangeBounds(rule.range,sheet);
   if(!rule.value.trim() || rule.value.length>200) throw Error('请输入 1 至 200 字的比较值');
   if(rule.mode!=='text' && (!/^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i.test(rule.value.trim()) || !Number.isFinite(Number(rule.value)))) throw Error('请输入有效的数值阈值');
 }

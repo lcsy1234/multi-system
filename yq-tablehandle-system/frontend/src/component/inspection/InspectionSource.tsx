@@ -161,6 +161,7 @@ export default function InspectionSource({
                   <td><Button disabled={!templateId || filterFields.includes(field.key)} onClick={() => onFiltersChange([...filterFields,field.key])}>{filterFields.includes(field.key) ? '已添加' : '加入筛选'}</Button></td>
                 </tr>)}</tbody></table></div>
             </details>
+            <div className={styles.filterBar}>
             <label>巡检执行时间范围（{executionField}）
               <select value={period} onChange={event => setPeriod(event.target.value as typeof period)}>
                 {periodOptions()}<option>自定义</option>
@@ -177,7 +178,13 @@ export default function InspectionSource({
               <label><input type="checkbox" checked={withTime} onChange={event=>{setWithTime(event.target.checked);setRange(undefined);setDates(null);}} /> 精确到秒</label>
               {incompleteRange && <span>请选择开始和结束时间。</span>}
             </div>}
+            <label>搜索预览记录
+              <Input type="search" value={keyword} onChange={event => setKeyword(event.target.value)} placeholder="输入任务编码或任务名称，支持部分匹配" />
+            </label>
+            {onTake && <label>本次截取条数 <InputNumber aria-label="本次截取条数" value={take} onChange={onTake} min={1} precision={0} /></label>}
+            </div>
             <p>{available.length ? "时间字段按北京时间选择范围，本周为周一至周日；其他字段可搜索名称或编码。多项条件须同时匹配。" : "请选择模板以配置筛选项。"}</p>
+            <div className={styles.filterGroups}>
             {filterFields.map((key, index) => <div className={styles.filterRow} key={key}>
               <div><label htmlFor={`inspection-field-${index}`}>筛选字段 {index + 1}</label>
                 <Select id={`inspection-field-${index}`} className={styles.fieldSearch} showSearch listHeight={192}
@@ -193,12 +200,9 @@ export default function InspectionSource({
               </div>
               <Button htmlType="button" onClick={() => replaceFilter(key)}>移除筛选项 {index + 1}</Button>
             </div>)}
+            </div>
             <Button htmlType="button" disabled={!templateId || !nextField} onClick={() => nextField && onFiltersChange([...filterFields, nextField.key])}>添加筛选项</Button>
           </section>
-          <label>搜索预览记录
-            <Input type="search" value={keyword} onChange={event => setKeyword(event.target.value)} placeholder="输入任务编码或任务名称，支持部分匹配" />
-          </label>
-          {onTake && <label>本次截取条数 <InputNumber aria-label="本次截取条数" value={take} onChange={onTake} min={1} precision={0} /></label>}
           {result?.count === 0 && (
             <p>
               {keyword.trim() ? "当前筛选范围内没有匹配的预览记录，请更换关键词或清空搜索。" : "未找到记录，请核对筛选条件。"}
