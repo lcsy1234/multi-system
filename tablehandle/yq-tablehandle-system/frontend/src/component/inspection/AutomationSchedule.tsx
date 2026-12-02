@@ -4,6 +4,7 @@ import { FETCH_URLS } from '../../config.url.tablehandle';
 import { RequestContext } from '../../service';
 import { loadTemplate, type ArchivePage } from '../../services/reportLedger';
 import type { TemplateDraft } from '../../services/templateStore';
+import type { SourceMeta } from '../../services/inspectionStore';
 import { openSheets } from '../../utils/templateSheet';
 import { automationSheets, type RuleSheet } from '../../utils/automationSheets';
 import AutomationResults from './AutomationResults';
@@ -12,7 +13,6 @@ import AutomationJobs from './AutomationJobs';
 const base = FETCH_URLS.automation;
 const factoryField = 'factory_code';
 type Principal = { name: string; manage: boolean; factories: string[] };
-type Field = { key: string; label: string };
 type Rules = { timeField: string; factories: string[]; splitFields: string[]; sheets: RuleSheet[]; filters: { key: string; value: string }[] };
 type Schedule = { enabled: boolean; scheduleVersion: number; nextAt: string; dailyTime: string; windowHours: number; rules: Rules };
 type Preview = {
@@ -30,7 +30,7 @@ export default function AutomationSchedule() {
   const request = useContext(RequestContext);
   const [actor, setActor] = useState<Principal>();
   const [templates, setTemplates] = useState<ArchivePage['items']>([]);
-  const [fields, setFields] = useState<Field[]>([]);
+  const [source, setSource] = useState<SourceMeta>();
   const [template, setTemplate] = useState<TemplateDraft>();
   const [schedule, setSchedule] = useState<Schedule>();
   const [sheets, setSheets] = useState<RuleSheet[]>([]);
@@ -46,9 +46,9 @@ export default function AutomationSchedule() {
     let active = true;
     void Promise.all([
       request<ArchivePage>(`${FETCH_URLS.templates}?page=1&pageSize=100`),
-      request<{ fields: Field[] }>('/api/inspections/meta', {}),
+      request<SourceMeta>('/api/inspections/meta', {}),
     ]).then(([page, source]) => {
-      if (active) { setTemplates(page.items); setFields(source.fields); }
+      if (active) { setTemplates(page.items); setSource(source); }
     }, reason => { if (active) setError(String(reason.message ?? reason)); });
     return () => { active = false; };
   }, [actor, request]);
@@ -87,11 +87,12 @@ export default function AutomationSchedule() {
     </Form> : <>
       <p>{actor.name} · 授权工厂 {actor.factories.join('、')}</p>
       {actor.manage ? <Tabs items={[{ key: 'schedule', label: '计划配置', children: <>
+        {source && <p aria-label="固定巡检数据源">数据源 <code>{source.id}</code>，由系统统一接入。</p>}
         <Form layout="vertical"><Form.Item label="选择已保存模板">
           <Select aria-label="选择已保存模板" showSearch optionFilterProp="label" disabled={busy} onChange={(id: string) => void chooseTemplate(id)}
             options={templates.map(row => ({ value: row.id, label: `${row.name} · V${row.version}` }))} />
         </Form.Item></Form>
-        {template && <PlanForm key={template.id} actor={actor} draft={template} fields={fields} sheets={sheets} initial={schedule} />}
+        {template && source && <PlanForm key={template.id} actor={actor} draft={template} fields={source.fields} sheets={sheets} initial={schedule} />}
         {template && <AutomationJobs key={template.id} templateId={template.id} />}
       </> }, { key: 'results', label: '生成结果', children: <AutomationResults factories={actor.factories} /> }]} />
         : <AutomationResults factories={actor.factories} />}
@@ -100,7 +101,7 @@ export default function AutomationSchedule() {
 }
 
 function PlanForm({ actor, draft, fields, sheets, initial }: {
-  actor: Principal; draft: TemplateDraft; fields: Field[]; sheets: RuleSheet[]; initial?: Schedule;
+  actor: Principal; draft: TemplateDraft; fields: SourceMeta['fields']; sheets: RuleSheet[]; initial?: Schedule;
 }) {
   const request = useContext(RequestContext);
   const [schedule, setSchedule] = useState(initial);

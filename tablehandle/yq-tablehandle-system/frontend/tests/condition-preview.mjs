@@ -59,6 +59,7 @@ test('真实杀菌机模板：B3 的候选与同批巡检时间一致', {skip:!p
     const times=[...new Set(batch.rows.map(row=>row.values[position]).filter(Boolean))];assert.ok(times.length);
     await page.goto(base);const button=name=>page.getByRole('button',{name,exact:true});
     await page.getByRole('menuitem',{name:'在线表格填报',exact:true}).click();
+    await page.getByRole('button',{name:'新建模板',exact:true}).click();
     await page.waitForFunction(()=>document.querySelector('main input[type=file][accept=".xlsx"]:enabled'));
     await page.getByLabel('导入 XLSX 原件').setInputFiles(join(process.env.INSPECTION_SAMPLE_DIR,'杀菌机无菌巡检记录（动态列） .xlsx'));
     await button('绑定变量').click();await button('编辑 B3').click();

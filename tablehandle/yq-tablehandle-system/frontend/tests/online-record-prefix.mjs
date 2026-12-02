@@ -18,6 +18,7 @@ test('动态列从 168 条中默认截取 100 条，自定义跨页条数后导�
     template.addWorksheet('巡检').addRows([['项目明细','{明细.执行时间变量}'],['{明细.实际值变量}']]);
     await page.goto(process.env.WORKBENCH_URL || 'http://127.0.0.1:5175');
     await page.getByRole('menuitem',{name:'在线表格填报',exact:true}).click();
+    await page.getByRole('button',{name:'新建模板',exact:true}).click();
     await page.waitForFunction(()=>document.querySelector('main input[type=file][accept=".xlsx"]:enabled')!==null);
     await page.getByLabel('导入 XLSX 原件').setInputFiles({name:'巡检.xlsx',mimeType:'application/octet-stream',buffer:Buffer.from(await template.xlsx.writeBuffer())});
     await page.getByRole('button',{name:'绑定变量',exact:true}).click();

@@ -127,6 +127,7 @@ func BindLedger(server *ghttp.Server, db *sql.DB) {
 			item.ID = id
 		}
 		item.Name = strings.TrimSpace(item.Name)
+		item.Source = inspectionTable
 		if !archiveID.MatchString(item.ID) || item.Name == "" || len(item.Name) > 512 || !ledger.ValidObject(item.Config) || create && item.Filename == "" {
 			return nil, badLedger
 		}

@@ -7,8 +7,8 @@ import OnlineWorkbook from '../component/inspection/OnlineWorkbook';
 import { listReports, readReport, type SavedWorkbook } from '../services/onlineSnapshot';
 import styles from './online-report.module.less';
 
-const sections = ['报表模版', '模板列表', '巡检数据源', '报表记录', '自动巡检计划'] as const;
-export type ReportSection = typeof sections[number];
+const sections = ['模板列表', '巡检数据源', '报表记录', '自动巡检计划'] as const;
+export type ReportSection = typeof sections[number] | '报表模版';
 
 function LegacyHistory() {
   const [records, setRecords] = useState<Awaited<ReturnType<typeof listReports>>>();
@@ -19,7 +19,7 @@ function LegacyHistory() {
 }
 
 export default function OnlineReport() {
-  const [section, setSection] = useState<ReportSection>('报表模版');
+  const [section, setSection] = useState<ReportSection>('模板列表');
   const [legacy,setLegacy]=useState(false);
   return <main className={styles.page}><div className="eyebrow">工厂工作台 / 智能填报</div><h1>在线表格填报</h1>
     <div className={styles.layout}><nav aria-label="填报模块">{sections.map(item => <button key={item} aria-current={section === item ? 'page' : undefined} onClick={() => setSection(item)}>{item}</button>)}</nav>

@@ -31,6 +31,7 @@ for (const [name, slot, key, row, column, merges] of examples) {
       });
       await page.goto(base);
       await page.getByRole('menuitem',{name:'在线表格填报',exact:true}).click();
+      await page.getByRole('button',{name:'新建模板',exact:true}).click();
       const online=page.getByRole('main').filter({has:page.getByRole('heading',{name:'在线表格填报',exact:true})});
       await online.getByRole('heading',{name:'在线表格填报',exact:true}).waitFor();
       const upload=online.getByLabel('导入 XLSX 原件');

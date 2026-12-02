@@ -148,7 +148,7 @@ export default function InspectionSource({
           finally { setOpening(false); }
         }} /></label>}
         {opening && <p role="status">正在读取巡检数据库…</p>}
-      </> : <p className="desk-caption">数据来自本地巡检表，筛选和搜索由后端执行。</p>}
+      </> : <p className="desk-caption">系统自动读取巡检 ADS 数据。可按时间、工厂和模板筛选项查询。</p>}
       {error && <p role="alert">{error}</p>}
       {source && (
         <>

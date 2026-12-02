@@ -16,6 +16,7 @@ test('非标准动态列：框选、按批次和编码预览、重开、导出�
     const book=new ExcelJS.Workbook();book.addWorksheet('批次记录').addRows([['巡检报告'],['','项目','','保留'],['','压力'],['','温度']]);
     await page.goto(process.env.WORKBENCH_URL || 'http://127.0.0.1:5175');
     await page.getByRole('menuitem',{name:'在线表格填报',exact:true}).click();
+    await page.getByRole('button',{name:'新建模板',exact:true}).click();
     await page.waitForFunction(()=>document.querySelector('main input[type=file][accept=".xlsx"]:enabled'));
     await page.getByLabel('导入 XLSX 原件').setInputFiles({name:'非标准.xlsx',mimeType:'application/octet-stream',buffer:Buffer.from(await book.xlsx.writeBuffer())});
     const button=name=>page.getByRole('button',{name,exact:true});
