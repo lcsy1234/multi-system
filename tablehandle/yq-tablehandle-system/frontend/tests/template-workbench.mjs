@@ -11,7 +11,7 @@ test("班长校对真实查核表、保存重开，原件保持不变", async ()
     await page
       .getByLabel("导入 XLSX 原件")
       .setInputFiles(
-        fileURLToPath(new URL("../../../计量器具查核表.xlsx", import.meta.url)),
+        fileURLToPath(new URL("../../../samples/计量器具查核表.xlsx", import.meta.url)),
       );
     const original = page.getByRole("table", { name: "原件" });
     const draft = page.getByRole("table", { name: "模板草稿" });

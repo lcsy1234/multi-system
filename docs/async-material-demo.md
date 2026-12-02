@@ -15,7 +15,7 @@ MES 页面提交领料申请
 
 ## 先看排队
 
-需要 MySQL 已启动，以及 Go、Node.js 20.19+、Python 3、make、redis-server。前端源码在 `mes-web/`，使用 React + TypeScript + Ant Design。
+需要 MySQL 已启动，以及 Go、Node.js 20.19+、Python 3、make、redis-server。前端源码在 `apps/mes-web/`，使用 React + TypeScript + Ant Design。
 
 ```sh
 make demo

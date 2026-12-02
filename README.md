@@ -1,6 +1,14 @@
 # multi-system
 
-四个独立 GoFrame v2.10.2 项目：ERP（8001）、WMS（8002）、SCM（8003）、MES（8004）。根目录通过 go.work 组织开发。
+四个独立 GoFrame v2.10.2 项目：ERP（8001）、WMS（8002）、SCM（8003）、MES（8004），源码在 `services/`。根目录通过 go.work 组织开发。
+
+## 目录
+
+- `services/`：ERP、WMS、SCM、MES
+- `apps/`：MES 网页 `mes-web`，订单 MCP `mes-orders-mcp`
+- `tablehandle/`：表格填报 `yq-tablehandle-system`、模板种子 `exelghandler`、表格原件 `samples/`
+- `examples/`：Java 示例 `hello-api`，Go 脚手架 `newGoService`
+- `docs/`、`scripts/`：说明和本地编排
 
 当前学习范围只包含：**MES 保存领料申请 → Redis/Asynq 入队 → worker 查询申请并打印日志**。SCM、WMS、ERP 保留项目骨架。
 
@@ -44,6 +52,6 @@ Demo Redis 6380 的数据在 `.data/redis/`，HTTP 日志在 `.logs/`，worker �
 
 MES MySQL 由 `MES_MYSQL_DSN` 指定，默认 `root@tcp(127.0.0.1:3306)/multi_system_mes_demo`；不启动或停止已有 MySQL。数据库连接和表结构见存储说明。
 
-每个服务均可在各自目录执行 `go run .`，并提供 `/health`、`/swagger`、`/api.json`。MES 前端已独立为 [mes-web/](mes-web/README.md)，采用 React + TypeScript + Vite + Ant Design。`make demo` 会先构建前端，MES 从 `mes-web/dist/` 提供生产页面；开发时可另启 `make frontend-dev`。不再将页面源文件内嵌到 Go 程序。
+每个服务均可在 `services/<名称>/` 执行 `go run .`，并提供 `/health`、`/swagger`、`/api.json`。MES 前端已独立为 [apps/mes-web/](apps/mes-web/README.md)，采用 React + TypeScript + Vite + Ant Design。`make demo` 会先构建前端，MES 从 `apps/mes-web/dist/` 提供生产页面；开发时可另启 `make frontend-dev`。不再将页面源文件内嵌到 Go 程序。
 
 申请列表默认手动刷新，需要自动观察任务状态时，可打开“自动刷新（5 秒）”开关。

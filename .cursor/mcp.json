@@ -2,7 +2,7 @@
   "mcpServers": {
     "mes-orders": {
       "command": "node",
-      "args": ["${workspaceFolder}/mes-orders-mcp/dist/index.js"],
+      "args": ["${workspaceFolder}/apps/mes-orders-mcp/dist/index.js"],
       "env": {
         "MES_BASE_URL": "http://127.0.0.1:8004"
       }

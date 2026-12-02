@@ -64,7 +64,7 @@ test("巡检从后端读取，默认跨日期查数；仅应用手动添加的�
     await page
       .getByLabel("导入 XLSX 原件")
       .setInputFiles(
-        fileURLToPath(new URL("../../../计量器具查核表.xlsx", import.meta.url)),
+        fileURLToPath(new URL("../../../samples/计量器具查核表.xlsx", import.meta.url)),
       );
     await page.getByRole("button", { name: "对照原件" }).click();
     await page.getByRole("button", { name: "编辑 D6", exact: true }).click();
@@ -163,7 +163,7 @@ test("巡检从后端读取，默认跨日期查数；仅应用手动添加的�
     const download = await downloading.catch(async error => { throw Error(`${error.message}\n${await page.getByRole("status").allTextContents()}`); });
     assert.match(download.suggestedFilename(), /T-002\.xlsx$/);
     const parts = unzipSync(await readFile(await download.path()));
-    const original = unzipSync(await readFile(new URL("../../../计量器具查核表.xlsx", import.meta.url)));
+    const original = unzipSync(await readFile(new URL("../../../samples/计量器具查核表.xlsx", import.meta.url)));
     assert.deepEqual(Object.keys(parts).sort(), Object.keys(original).sort());
     assert.deepEqual(parts["xl/styles.xml"], original["xl/styles.xml"]);
     assert.doesNotMatch(strFromU8(parts["xl/worksheets/sheet1.xml"]), /任务：T-002/);

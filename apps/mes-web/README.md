@@ -29,7 +29,7 @@ npm run build
 
 该命令先做 TypeScript 检查，再生成 `dist/`。MES 在 http://127.0.0.1:8004/ 提供这些静态文件，不再使用 `go:embed`；只修改前端时，重新构建即可更新 8004 页面，不必重新编译 Go。
 
-从 `mes/` 启动后端时，默认读取 `../mes-web/dist`，部署时可通过 `MES_WEB_DIR` 指定绝对路径。尚未构建时，8004 首页会提示先执行 `make frontend-build`；API、健康检查仍独立工作。
+从 `services/mes/` 启动后端时，默认读取 `../../apps/mes-web/dist`，部署时可通过 `MES_WEB_DIR` 指定绝对路径。尚未构建时，8004 首页会提示先执行 `make frontend-build`；API、健康检查仍独立工作。
 
 ## 目录
 

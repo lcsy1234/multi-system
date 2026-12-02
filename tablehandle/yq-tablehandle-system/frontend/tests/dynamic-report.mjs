@@ -33,7 +33,7 @@ test('手动绑定，查核表按行横向填充并在线修订', async () => {
     await page.goto(process.env.WORKBENCH_URL || 'http://127.0.0.1:5175');
     await page
       .getByLabel('导入 XLSX 原件')
-      .setInputFiles(fileURLToPath(new URL('../../../计量器具查核表.xlsx', import.meta.url)));
+      .setInputFiles(fileURLToPath(new URL('../../../samples/计量器具查核表.xlsx', import.meta.url)));
     await page.getByText(/^命中 40 条/).waitFor();
     const open = page.getByRole('button', { name: '绑定变量', exact: true });
     await open.click();
@@ -145,7 +145,7 @@ test('相同表头默认横向填充，不调用 AI 匹配即可生成', async (
     await page.goto(process.env.WORKBENCH_URL || 'http://127.0.0.1:5175');
     await page
       .getByLabel('导入 XLSX 原件')
-      .setInputFiles(fileURLToPath(new URL('../../../计量器具查核表.xlsx', import.meta.url)));
+      .setInputFiles(fileURLToPath(new URL('../../../samples/计量器具查核表.xlsx', import.meta.url)));
     await page.getByRole('button', { name: '对照原件' }).click();
     await page.getByRole('button', { name: '编辑 D7', exact: true }).click();
     await page.getByLabel('单元格文字').fill('{待确认}');

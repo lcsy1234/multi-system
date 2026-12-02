@@ -46,15 +46,15 @@ def main():
             processes.append(p)
 
         for service in ("erp", "wms", "scm", "mes"):
-            start(service, ROOT / ".bin" / service)
-        start("mes", ROOT / ".bin/mes-listener")
-        start("mes", ROOT / ".bin/mes-socket")
-        start("newGoService/demo", ROOT / ".bin/go-demo")
-        start("yq-tablehandle-system/backend", ROOT / ".bin/table-agent")
-        start("yq-tablehandle-system/frontend", "node_modules/.bin/vite", "preview",
+            start(f"services/{service}", ROOT / ".bin" / service)
+        start("services/mes", ROOT / ".bin/mes-listener")
+        start("services/mes", ROOT / ".bin/mes-socket")
+        start("examples/newGoService/demo", ROOT / ".bin/go-demo")
+        start("tablehandle/yq-tablehandle-system/backend", ROOT / ".bin/table-agent")
+        start("tablehandle/yq-tablehandle-system/frontend", "node_modules/.bin/vite", "preview",
               "--outDir", "dist-preview", "--host", "127.0.0.1", "--port", "5175", "--strictPort")
-        war, = (ROOT / "hello-api/target").glob("*.war")
-        start("hello-api", "java", "-jar", war)
+        war, = (ROOT / "examples/hello-api/target").glob("*.war")
+        start("examples/hello-api", "java", "-jar", war)
         for port, service in enumerate(("erp", "wms", "scm", "mes"), 8001):
             assert json.loads(ready(f"{port}/health", processes))["data"]["service"] == service
         assert json.loads(ready("8005/health", processes))["status"] == "ok"
@@ -74,7 +74,7 @@ def main():
             const res = await client.callTool({name:'list_orders',arguments:{}});
             if (res.isError || !res.content.length) throw Error(JSON.stringify(res));
           } finally { await client.close(); }
-        """], cwd=ROOT / "mes-orders-mcp", check=True, timeout=25)
+        """], cwd=ROOT / "apps/mes-orders-mcp", check=True, timeout=25)
         print("Verified HTTP services, both frontends, MES listener, socket and MCP", flush=True)
 
 

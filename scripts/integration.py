@@ -43,14 +43,14 @@ def main():
             processes.append(process)
             return log
         try:
-            subprocess.run([str(ROOT/".bin/mes"),"migrate"],cwd=ROOT/"mes",env=env,check=True)
+            subprocess.run([str(ROOT/".bin/mes"),"migrate"],cwd=ROOT/"services"/"mes",env=env,check=True)
             start("redis",["redis-server","--bind","127.0.0.1","--port",str(redis_port),"--save","","--appendonly","no"],temp)
             for _ in range(100):
                 try:
                     with socket.create_connection(("127.0.0.1",redis_port),timeout=.2):break
                 except OSError:time.sleep(.1)
             else:raise AssertionError("Redis did not start")
-            start("mes",[str(ROOT/".bin/mes")],ROOT/"mes")
+            start("mes",[str(ROOT/".bin/mes")],ROOT/"services"/"mes")
             for _ in range(100):
                 try:
                     if request(base,"/health")["code"]==0:break
@@ -69,7 +69,7 @@ def main():
             records=request(base,"/api/v1/material-requisitions")["data"]["records"]
             assert len(records)==1 and records[0]["status"]=="queued"
             print("OK worker 停止时：申请保存成功，任务保持排队",flush=True)
-            worker_log=start("listener",[str(ROOT/".bin/mes-listener")],ROOT/"mes")
+            worker_log=start("listener",[str(ROOT/".bin/mes-listener")],ROOT/"services"/"mes")
             for _ in range(100):
                 record=request(base,"/api/v1/material-requisitions")["data"]["records"][0]
                 if record["status"]=="consumed":break
@@ -79,7 +79,7 @@ def main():
             worker_log.flush();worker_log.seek(0);output=worker_log.read()
             assert "[领料任务消费]" in output and payload["clientRequestId"] in output
             print("OK 启动 worker 后：消费任务、读取 MySQL 申请、打印日志",flush=True)
-            subprocess.run([str(ROOT/".bin/mes"),"async-demo"],cwd=ROOT/"mes",env=env,check=True)
+            subprocess.run([str(ROOT/".bin/mes"),"async-demo"],cwd=ROOT/"services"/"mes",env=env,check=True)
             for _ in range(100):
                 worker_log.seek(0)
                 if "异步任务消费成功" in worker_log.read():break

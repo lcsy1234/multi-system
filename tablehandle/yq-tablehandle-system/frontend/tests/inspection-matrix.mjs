@@ -19,7 +19,7 @@ test('从未绑定的 ADS 字段筛选，逐列写入同一执行时间的明细
     });
     let calls = 0;
     await page.route('**/api/inspection-mapping', route => { calls++; return route.abort(); });
-    const parts = unzipSync(await readFile(new URL('../../../计量器具查核表.xlsx',import.meta.url)));
+    const parts = unzipSync(await readFile(new URL('../../../samples/计量器具查核表.xlsx',import.meta.url)));
     const rows = [['工厂：{变量}','产线：{变量}','岗位：{变量}'],['项目明细','{明细.执行时间变量}','{明细.执行时间变量}'],['{明细.标准值变量}'],['{明细.实际值变量}']];
     parts['xl/worksheets/sheet1.xml'] = strToU8(`<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>${rows.map((row,index)=>`<row r="${index+1}">${row.map((value,col)=>`<c r="${String.fromCharCode(65+col)}${index+1}" t="inlineStr"><is><t>${value}</t></is></c>`).join('')}</row>`).join('')}</sheetData></worksheet>`);
     await page.goto(process.env.WORKBENCH_URL || 'http://127.0.0.1:5175');

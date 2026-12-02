@@ -6,12 +6,12 @@ import (
 	"os"
 )
 
-// Run from mes/ by default; MES_WEB_DIR may point to a deployed build directory.
+// Run from services/mes/ by default; MES_WEB_DIR may point to a deployed build directory.
 // The Go binary no longer embeds frontend sources, so frontend rebuilds need no Go rebuild.
 func Handler() http.Handler {
 	directory := os.Getenv("MES_WEB_DIR")
 	if directory == "" {
-		directory = "../mes-web/dist"
+		directory = "../../apps/mes-web/dist"
 	}
 	files := http.FileServer(http.Dir(directory))
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

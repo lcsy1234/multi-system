@@ -48,7 +48,7 @@ def main():
             logs.append(logfile)
             processes[name] = subprocess.Popen(
                 [str(ROOT / ".bin" / name)],
-                cwd=ROOT / name,
+                cwd=ROOT / "services" / name,
                 stdout=logfile,
                 stderr=subprocess.STDOUT,
             )

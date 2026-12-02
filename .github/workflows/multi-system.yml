@@ -50,11 +50,11 @@ jobs:
           sudo systemctl start redis-server
       - name: Build both web applications and the MCP server
         run: |
-          for app in mes-web mes-orders-mcp; do
+          for app in apps/mes-web apps/mes-orders-mcp; do
             (cd "$app" && npm ci --registry=https://registry.npmjs.org --replace-registry-host=always && npm run build)
           done
       - name: Build tablehandle plugin and standalone preview
-        working-directory: yq-tablehandle-system/frontend
+        working-directory: tablehandle/yq-tablehandle-system/frontend
         env:
           PANGU_NPM_TOKEN: ${{ secrets.PANGU_NPM_TOKEN }}
         run: |
@@ -67,14 +67,14 @@ jobs:
       - name: Build and test Go and Java services
         run: |
           make test build
-          (cd newGoService/demo && go test ./... && go build -o ../../.bin/go-demo .)
-          (cd yq-tablehandle-system/backend && go test ./... && go build -o ../../.bin/table-agent ./app/tablehandle/boot/http)
-          (cd hello-api && ./mvnw --batch-mode verify)
+          (cd examples/newGoService/demo && go test ./... && go build -o ../../../.bin/go-demo .)
+          (cd tablehandle/yq-tablehandle-system/backend && go test ./... && go build -o ../../../.bin/table-agent ./app/tablehandle/boot/http)
+          (cd examples/hello-api && ./mvnw --batch-mode verify)
       - name: Verify the MES queue and all running applications
         run: |
           MYSQL_PWD=runner mysql -h 127.0.0.1 -u root -e 'CREATE DATABASE go_demo'
-          mkdir -p newGoService/demo/manifest/config
-          cat > newGoService/demo/manifest/config/config.yaml <<'CONFIG'
+          mkdir -p examples/newGoService/demo/manifest/config
+          cat > examples/newGoService/demo/manifest/config/config.yaml <<'CONFIG'
           server:
             address: "127.0.0.1:8000"
           database:

@@ -67,4 +67,4 @@ socket 的地址由 `socket.address` 配置，支持 `SOCKET_ADDR` 覆盖；消�
 消费进程仅通过上述独立入口或根目录 `make listener` 手动启动。
 根目录 `make listener` 使用独立二进制 `.bin/mes-listener`，`make worker` 保留为兼容别名。
 
-前端已迁移至根目录 `mes-web/`（React + TypeScript + Ant Design）。生产页面需先在根目录执行 `make frontend-build`；开发时执行 `make frontend-dev`，访问 5173，支持热更新。后端 `internal/web/web.go` 只负责提供构建产物，不再嵌入前端源码。
+前端在 `apps/mes-web/`（React + TypeScript + Ant Design）。生产页面需先在仓库根目录执行 `make frontend-build`；开发时执行 `make frontend-dev`，访问 5173，支持热更新。后端 `internal/web/web.go` 只负责提供构建产物，不再嵌入前端源码。

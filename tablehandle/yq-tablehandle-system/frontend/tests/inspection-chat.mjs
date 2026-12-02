@@ -17,7 +17,7 @@ test('等待 AI 时可以操作工作表，收起对话后可以继续追问', a
       await route.fulfill({json: {answer: `回答 ${calls.length}`}});
     });
     await page.goto(process.env.WORKBENCH_URL || 'http://127.0.0.1:5175');
-    await page.getByLabel('导入 XLSX 原件').setInputFiles(fileURLToPath(new URL('../../../计量器具查核表.xlsx', import.meta.url)));
+    await page.getByLabel('导入 XLSX 原件').setInputFiles(fileURLToPath(new URL('../../../samples/计量器具查核表.xlsx', import.meta.url)));
     const compare = page.getByRole('button', {name: '对照原件', exact: true});
     await compare.waitFor();
     const open = page.getByRole('button', {name: 'AI 对话', exact: true});

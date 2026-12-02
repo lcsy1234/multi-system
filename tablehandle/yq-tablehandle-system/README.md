@@ -11,7 +11,7 @@
 **终端一，启动 GoFrame 后端**
 
 ```sh
-cd yq-tablehandle-system
+cd tablehandle/yq-tablehandle-system
 cp -n backend/app/tablehandle/manifest/config/env.example .env
 cd backend
 make run
@@ -24,7 +24,7 @@ make run
 前端为盘古插件 `tablehandle`。安装前需有云效 npm 制品库的读取权限；项目 `.npmrc` 仅指定 `@pangu` 源，认证请按云效仓库指南配置在个人 `~/.npmrc`，不要把 Token 写进仓库。CI 使用只读 Secret `PANGU_NPM_TOKEN`。
 
 ```sh
-cd yq-tablehandle-system/frontend
+cd tablehandle/yq-tablehandle-system/frontend
 yarn install --frozen-lockfile
 npm run dev
 ```
@@ -55,7 +55,7 @@ npm run dev
 
 **脚本管理：运行本机整包备料脚本**
 
-先按整包备料源码说明安装其依赖和 Chrome。在 `yq-tablehandle-system` 目录另开终端（Node 20.19+）：
+先按整包备料源码说明安装其依赖和 Chrome。在 `tablehandle/yq-tablehandle-system` 目录另开终端（Node 20.19+）：
 
 ```sh
 node --env-file=.env runner/runner.mjs /Users/yqsl/Documents/work/project/playwright/mes-whole-package-prepare
@@ -114,7 +114,7 @@ node --env-file=.env runner/runner.mjs /Users/yqsl/Documents/work/project/playwr
 ## 验证与构建
 
 ```sh
-cd yq-tablehandle-system/backend
+cd tablehandle/yq-tablehandle-system/backend
 go test ./...
 go build -o /tmp/factory-report-agent .
 cd ../frontend

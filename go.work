@@ -1,9 +1,9 @@
 go 1.25.0
 
 use (
-	./erp
-	./mes
-	./scm
-	./wms
-	./yq-tablehandle-system/backend
+	./services/erp
+	./services/mes
+	./services/scm
+	./services/wms
+	./tablehandle/yq-tablehandle-system/backend
 )

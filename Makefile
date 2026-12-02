@@ -11,22 +11,22 @@ help:
 	@echo "async-demo 投递一个打印消费成功的 Demo 任务"
 
 deps:
-	@set -e; for service in $(SERVICES); do (cd $$service && GOWORK=off go mod download); done
+	@set -e; for service in $(SERVICES); do (cd services/$$service && GOWORK=off go mod download); done
 
 fmt:
-	@gofmt -w erp wms scm mes
+	@gofmt -w services/erp services/wms services/scm services/mes
 
 test:
-	@set -e; for service in $(SERVICES); do (cd $$service && GOWORK=off go test ./...); done
+	@set -e; for service in $(SERVICES); do (cd services/$$service && GOWORK=off go test ./...); done
 
 vet:
-	@set -e; for service in $(SERVICES); do (cd $$service && GOWORK=off go vet ./...); done
+	@set -e; for service in $(SERVICES); do (cd services/$$service && GOWORK=off go vet ./...); done
 
 build:
 	@mkdir -p .bin
-	@set -e; for service in $(SERVICES); do (cd $$service && GOWORK=off go build -o ../.bin/$$service .); done
-	cd mes && GOWORK=off go build -o ../.bin/mes-listener ./boot/listener.go
-	cd mes && GOWORK=off go build -o ../.bin/mes-socket ./boot/socket.go
+	@set -e; for service in $(SERVICES); do (cd services/$$service && GOWORK=off go build -o ../../.bin/$$service .); done
+	cd services/mes && GOWORK=off go build -o ../../.bin/mes-listener ./boot/listener.go
+	cd services/mes && GOWORK=off go build -o ../../.bin/mes-socket ./boot/socket.go
 
 dev: build
 	python3 scripts/services.py run
@@ -35,7 +35,7 @@ smoke: build
 	python3 scripts/services.py smoke
 
 db-init: build
-	cd mes && ../.bin/mes migrate
+	cd services/mes && ../../.bin/mes migrate
 
 demo: frontend-build db-init
 	python3 scripts/demo.py
@@ -44,19 +44,19 @@ integration: build
 	python3 scripts/integration.py
 
 listener: build
-	cd mes && REDIS_ADDR=$${REDIS_ADDR:-127.0.0.1:6380} ../.bin/mes-listener
+	cd services/mes && REDIS_ADDR=$${REDIS_ADDR:-127.0.0.1:6380} ../../.bin/mes-listener
 
 worker: listener
 
 socket: build
-	cd mes && ../.bin/mes-socket
+	cd services/mes && ../../.bin/mes-socket
 
 async-demo: build
-	cd mes && REDIS_ADDR=$${REDIS_ADDR:-127.0.0.1:6380} ../.bin/mes async-demo
+	cd services/mes && REDIS_ADDR=$${REDIS_ADDR:-127.0.0.1:6380} ../../.bin/mes async-demo
 
 frontend-build:
-	@test -d mes-web/node_modules || npm --prefix mes-web ci
-	npm --prefix mes-web run build
+	@test -d apps/mes-web/node_modules || npm --prefix apps/mes-web ci
+	npm --prefix apps/mes-web run build
 
 frontend-dev:
-	npm --prefix mes-web run dev
+	npm --prefix apps/mes-web run dev

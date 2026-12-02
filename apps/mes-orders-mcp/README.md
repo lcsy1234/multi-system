@@ -33,7 +33,7 @@ make demo
 ## 安装与构建
 
 ```bash
-cd mes-orders-mcp
+cd apps/mes-orders-mcp
 npm install
 npm run build
 ```
@@ -56,7 +56,7 @@ npm run build
 仓库已提供 `.cursor/mcp.json`。构建完成后：
 
 1. 打开 Cursor Settings → MCP，确认 `mes-orders` 已启用
-2. 若未出现：Reload Window，或检查 `mes-orders-mcp/dist/index.js` 是否存在
+2. 若未出现：Reload Window，或检查 `apps/mes-orders-mcp/dist/index.js` 是否存在
 3. 在 Agent 对话里说：「用 list_orders 查一下江苏厂的订单」
 
 配置要点（已写入项目 `.cursor/mcp.json`）：
@@ -66,7 +66,7 @@ npm run build
   "mcpServers": {
     "mes-orders": {
       "command": "node",
-      "args": ["${workspaceFolder}/mes-orders-mcp/dist/index.js"],
+      "args": ["${workspaceFolder}/apps/mes-orders-mcp/dist/index.js"],
       "env": {
         "MES_BASE_URL": "http://127.0.0.1:8004"
       }
@@ -80,7 +80,7 @@ npm run build
 在 Codex 的 MCP 配置中增加同名 **stdio** server（字段名以你本机 Codex 版本文档为准），核心是：
 
 - `command`: `node`
-- `args`: 指向本机 `mes-orders-mcp/dist/index.js` 的绝对路径
+- `args`: 指向本机 `apps/mes-orders-mcp/dist/index.js` 的绝对路径
 - `env.MES_BASE_URL`: `http://127.0.0.1:8004`
 
 配置后重启 Codex，在对话中让它调用 `list_orders`。
