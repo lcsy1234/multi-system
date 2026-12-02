@@ -37,11 +37,11 @@ window.addEventListener('message', async function open(event) {
       if(message==='export' && !readonly) {
         try {
           await workbook.endEditingAsync(true);
-          const bytes=await exportCurrentWorkbook(workbook);port.postMessage({kind:'exported',bytes});
+          const bytes=await exportCurrentWorkbook(workbook,data.snapshot.printSettings);port.postMessage({kind:'exported',bytes});
         } catch(error) { port.postMessage({kind:'error',message:'Excel 导出失败：'+error.message}); }
       }
       if (message === 'save' && !readonly) {
-        try { await workbook.endEditingAsync(true); port.postMessage({ kind: 'snapshot', snapshot: workbook.save() }); }
+        try { await workbook.endEditingAsync(true); port.postMessage({ kind: 'snapshot', snapshot: {...workbook.save(),printSettings:data.snapshot.printSettings} }); }
         catch { port.postMessage({ kind: 'error', message: '无法保存工作簿，请确认当前单元格后重试。' }); }
       }
     };

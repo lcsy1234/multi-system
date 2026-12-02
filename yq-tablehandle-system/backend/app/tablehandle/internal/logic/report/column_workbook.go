@@ -68,7 +68,37 @@ func WriteColumnWorkbook(book *excelize.File, sheet string, rule ColumnRule, fie
 	if err != nil {
 		return ColumnPlan{}, err
 	}
-	for column := width + 1; column <= plan.Width; column++ {
+	extra := plan.Width - width
+	if extra > 0 {
+		insertAt, err := excelize.ColumnNumberToName(lastCol + 1)
+		if err != nil {
+			return ColumnPlan{}, err
+		}
+		if err = book.InsertCols(sheet, insertAt, extra); err != nil {
+			return ColumnPlan{}, err
+		}
+		for _, merge := range merges {
+			left, top, err := excelize.CellNameToCoordinates(merge.GetStartAxis())
+			if err != nil {
+				return ColumnPlan{}, err
+			}
+			right, bottom, err := excelize.CellNameToCoordinates(merge.GetEndAxis())
+			if err != nil {
+				return ColumnPlan{}, err
+			}
+			if bottom < firstRow && right == lastCol {
+				start, _ := excelize.CoordinatesToCellName(left, top)
+				end, _ := excelize.CoordinatesToCellName(right+extra, bottom)
+				if err = book.UnmergeCell(sheet, merge.GetStartAxis(), merge.GetEndAxis()); err != nil {
+					return ColumnPlan{}, err
+				}
+				if err = book.MergeCell(sheet, start, end); err != nil {
+					return ColumnPlan{}, err
+				}
+			}
+		}
+	}
+	for column := lastCol + 1; column <= lastCol+extra; column++ {
 		name, err := excelize.ColumnNumberToName(column)
 		if err != nil {
 			return ColumnPlan{}, err
@@ -76,7 +106,7 @@ func WriteColumnWorkbook(book *excelize.File, sheet string, rule ColumnRule, fie
 		if err = book.SetColWidth(sheet, name, name, columnWidth); err != nil {
 			return ColumnPlan{}, err
 		}
-		for row := firstRow; row <= lastRow; row++ {
+		for row := 1; row <= lastRow; row++ {
 			source, err := excelize.CoordinatesToCellName(firstCol+1, row)
 			if err != nil {
 				return ColumnPlan{}, err

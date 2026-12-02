@@ -19,9 +19,11 @@ test('真实动态列模板：八条记录经 Go 生成，固定签字栏及样�
     const original=new ExcelJS.Workbook();
     const path=join(process.env.INSPECTION_SAMPLE_DIR,'杀菌机无菌巡检记录（动态列） .xlsx');
     await original.xlsx.readFile(path);
+    original.worksheets[0].pageSetup.printArea='A1:J9';
+    original.worksheets[0].pageSetup.orientation='landscape';
     await page.goto(`${base}/#online-report`);
     await page.waitForFunction(()=>document.querySelector('main input[type=file][accept=".xlsx"]:enabled'));
-    await page.getByLabel('导入 XLSX 原件').setInputFiles(path);
+    await page.getByLabel('导入 XLSX 原件').setInputFiles({name:'动态列打印验证.xlsx',mimeType:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',buffer:Buffer.from(await original.xlsx.writeBuffer())});
     const button=name=>page.getByRole('button',{name,exact:true});
     await button('绑定变量').click();
     for(const address of ['B3','A4','A5','A6','A7','A8']) {
@@ -42,15 +44,17 @@ test('真实动态列模板：八条记录经 Go 生成，固定签字栏及样�
     assert.equal(response.status(),200,await response.text());
     const payload=await response.json();
     const generated=new ExcelJS.Workbook();await generated.xlsx.load(Buffer.from(payload.workbook,'base64'));
-    const columns=[2,3,4,5,6,7,11,12];
+    const columns=[2,3,4,5,6,7,8,9];
     const verify=book=>{
       const sheet=book.worksheets[0];
       for(const [position,column] of columns.entries()) for(let row=3;row<=8;row++) assert.equal(sheet.getCell(row,column).value,source.rows[position].values[index],`${row}/${column}`);
-      assert.equal(sheet.getCell('J5').value,original.worksheets[0].getCell('J5').value);
-      for (const column of [8,9]) for(let row=3;row<=8;row++) assert.ok(!sheet.getCell(row,column).value,'原模板区域外空白列不应出现重复记录');
-      assert.deepEqual(sheet.model.merges.sort(),original.worksheets[0].model.merges.sort());
-      assert.equal(sheet.getColumn(11).width,sheet.getColumn(2).width);
-      assert.deepEqual(sheet.getCell('K4').border,sheet.getCell('B4').border);
+      assert.equal(sheet.getCell('L5').value,original.worksheets[0].getCell('J5').value);
+      assert.ok(sheet.model.merges.includes('F1:I1'));
+      assert.ok(sheet.model.merges.includes('E2:I2'));
+      assert.equal(sheet.getColumn(8).width,sheet.getColumn(2).width);
+      assert.deepEqual(sheet.getCell('H4').border,sheet.getCell('B4').border);
+      assert.equal(sheet.pageSetup.printArea,'A1:L9');
+      assert.equal(sheet.pageSetup.orientation,'landscape');
     };
     verify(generated);
     await page.frameLocator('iframe[title="在线报表"]').locator('canvas').first().waitFor();
@@ -61,6 +65,17 @@ test('真实动态列模板：八条记录经 Go 生成，固定签字栏及样�
       await page.locator('iframe[title="在线报表"]').scrollIntoViewIfNeeded();
       await page.screenshot({path:join(process.env.E2E_ARTIFACT_DIR,'excelize-eight-records.png')});
     }
+    await button('保存在线报表').click();
+    await page.getByText('在线报表已保存到本机。').waitFor();
+    const saved = await page.evaluate(async()=>{
+      const {latestWorkbook}=await import('/src/services/onlineSnapshot.ts');
+      return (await latestWorkbook()).snapshot;
+    });
+    const savedSheet=saved.sheets[saved.sheetOrder[0]];
+    assert.ok(savedSheet.cellData[4][11].v.includes('复核：'));
+    assert.ok(savedSheet.cellData[4][11].v.includes('日期：'));
+    assert.ok(savedSheet.columnCount>14,'签字长文本后应保留可横向滚动的显示空间');
+    await page.reload();await button('打开最近保存的报表').click();
     const download=page.waitForEvent('download');await button('导出 Excel').click();
     const exported=new ExcelJS.Workbook();await exported.xlsx.readFile(await (await download).path());verify(exported);
   } finally {await browser.close();}

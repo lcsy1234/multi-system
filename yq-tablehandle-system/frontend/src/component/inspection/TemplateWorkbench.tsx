@@ -278,10 +278,14 @@ export default function TemplateWorkbench({ online = false }: { online?: boolean
         const rule = backendLayouts[sheet.name];
         if (!rule) continue;
         const first = coords(rule.start), last = coords(rule.end);
+        const added = generatedSheets.find(generated => generated.name === sheet.name)!.widths.length - sheet.widths.length;
+        const shifted: Record<string,string> = {};
         for (const address of Object.keys(values[sheet.name])) {
           const point = coords(address);
           if (point.row >= first.row && point.row <= last.row && ((matrices.has(sheet.name) && point.col > first.col) || (point.col > first.col && point.col <= last.col) || point.col > sheet.widths.length)) delete values[sheet.name][address];
+          else shifted[colName(point.col > last.col ? point.col + added : point.col) + point.row] = values[sheet.name][address];
         }
+        values[sheet.name] = shifted;
       }
     }
     const blob = await exportWorkbook(original, result.sheets, values);

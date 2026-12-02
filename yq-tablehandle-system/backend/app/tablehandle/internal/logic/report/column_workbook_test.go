@@ -20,6 +20,7 @@ func TestColumnWorkbookRoundTrip(t *testing.T) {
 	check(book.MergeCell("Sheet1", "A1", "D1"))
 	check(book.SetCellFormula("Sheet1", "D5", "SUM(A5:C5)"))
 	check(book.SetColWidth("Sheet1", "C", "C", 23))
+	check(book.SetDefinedName(&excelize.DefinedName{Name: "_xlnm.Print_Area", Scope: "Sheet1", RefersTo: "Sheet1!$A$1:$D$5"}))
 	style, err := book.NewStyle(&excelize.Style{Font: &excelize.Font{Bold: true}, Fill: excelize.Fill{Type: "pattern", Pattern: 1, Color: []string{"FFFF00"}}})
 	check(err)
 	check(book.SetCellStyle("Sheet1", "C2", "C4", style))
@@ -32,36 +33,39 @@ func TestColumnWorkbookRoundTrip(t *testing.T) {
 	output, err := excelize.OpenReader(bytes.NewReader(buffer.Bytes()))
 	check(err)
 	defer output.Close()
-	for address, expected := range map[string]string{"C4": "08", "D2": "保留", "E3": "=1+1", "E4": ""} {
+	for address, expected := range map[string]string{"C4": "08", "E2": "保留", "D3": "=1+1", "D4": ""} {
 		value, err := output.GetCellValue("Sheet1", address)
 		check(err)
 		if value != expected {
 			t.Fatalf("%s got %q want %q", address, value, expected)
 		}
 	}
-	formula, err := output.GetCellFormula("Sheet1", "E3")
+	formula, err := output.GetCellFormula("Sheet1", "D3")
 	check(err)
 	if formula != "" {
 		t.Fatal("source text became formula")
 	}
-	formula, err = output.GetCellFormula("Sheet1", "D5")
+	formula, err = output.GetCellFormula("Sheet1", "E5")
 	check(err)
 	if formula != "SUM(A5:C5)" {
 		t.Fatal("footer formula changed")
 	}
-	actualStyle, err := output.GetCellStyle("Sheet1", "E3")
+	actualStyle, err := output.GetCellStyle("Sheet1", "D3")
 	check(err)
 	if actualStyle != style {
 		t.Fatal("appended column lost style")
 	}
-	width, err := output.GetColWidth("Sheet1", "E")
+	width, err := output.GetColWidth("Sheet1", "D")
 	check(err)
 	if width != 23 {
 		t.Fatal("appended column lost width")
 	}
 	merges, err := output.GetMergeCells("Sheet1")
 	check(err)
-	if len(merges) != 1 || merges[0].GetEndAxis() != "D1" {
+	if len(merges) != 1 || merges[0].GetEndAxis() != "E1" {
 		t.Fatal("header merge changed")
+	}
+	if names := output.GetDefinedName(); len(names) != 1 || names[0].RefersTo != "Sheet1!$A$1:$E$5" {
+		t.Fatalf("print area: %+v", names)
 	}
 }

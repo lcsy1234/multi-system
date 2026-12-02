@@ -33,7 +33,7 @@ test('非标准动态列：框选、按批次和编码预览、重开、导出�
     await button('生成本次报表').click();await page.getByText(/按巡检批次生成 2 列，未配置项目 1 条/).waitFor();
     const download=page.waitForEvent('download');await button('导出 Excel').click();
     const exported=new ExcelJS.Workbook();await exported.xlsx.readFile(await (await download).path());const sheet=exported.worksheets[0];
-    assert.deepEqual(['C2','D2','E2','C3','E3','C4'].map(key=>sheet.getCell(key).value),['Y','保留','X','6','7','15']);assert.ok(!sheet.getCell('E4').value);
+    assert.deepEqual(['C2','E2','D2','C3','D3','C4'].map(key=>sheet.getCell(key).value),['Y','保留','X','6','7','15']);assert.ok(!sheet.getCell('D4').value);
     await take.fill('5');await take.press('Tab');await button('生成本次报表').click();await page.getByRole('alert').filter({hasText:'批次 Y 的项目 P 有多条记录'}).waitFor();
     await page.locator('summary').filter({hasText:'模板校对'}).click();await button('绑定变量').click();await button('配置动态列').click();
     await page.getByLabel('一列代表什么').selectOption('record');await pick('列头字段','批次');await pick('第 3 行字段','项目');await pick('第 4 行字段','读数');

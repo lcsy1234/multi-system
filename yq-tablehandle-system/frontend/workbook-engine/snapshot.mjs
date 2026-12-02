@@ -37,10 +37,12 @@ export async function snapshotFromExcel(bytes, name) {
   const excel = new ExcelJS.Workbook();
   await excel.xlsx.load(bytes);
   const palette = themeColors(excel.model.themes?.theme1);
+  const textMeasure = document.createElement('canvas').getContext('2d');
   const pictures = [];
-  const snapshot = { id: crypto.randomUUID(), name, locale: LocaleType.ZH_CN, styles: {}, sheets: {}, sheetOrder: [] };
+  const snapshot = { id: crypto.randomUUID(), name, locale: LocaleType.ZH_CN, styles: {}, sheets: {}, sheetOrder: [], printSettings: {} };
   for (const worksheet of excel.worksheets) {
     const id = 'sheet-' + worksheet.id;
+    snapshot.printSettings[id] = {pageSetup: worksheet.pageSetup, headerFooter: worksheet.headerFooter};
     const sheet = { id, name: worksheet.name, rowCount: Math.max(32, worksheet.rowCount), columnCount: Math.max(12, worksheet.columnCount),
       defaultRowHeight: (worksheet.properties.defaultRowHeight || 15) * 4 / 3, defaultColumnWidth: 72, rowData: {}, columnData: {}, cellData: {},
       mergeData: worksheet.model.merges.map(range => {
@@ -59,6 +61,17 @@ export async function snapshotFromExcel(bytes, name) {
           if (value instanceof Date) entry.v = value.getTime() / 86400000 + 25569;
           else if (typeof value === 'boolean') { entry.v = Number(value); entry.t = 3; }
           else if (value != null) { entry.v = typeof value === 'object' ? cell.text : value; entry.t = typeof entry.v === 'number' ? 2 : 1; }
+          if (typeof entry.v === 'string' && !cell.alignment?.wrapText && !cell.isMerged && !['right','center'].includes(cell.alignment?.horizontal)) {
+            textMeasure.font = `${cell.font?.bold ? 'bold ' : ''}${(cell.font?.size || 11) * 4 / 3}px ${cell.font?.name || 'Arial'}`;
+            const textWidth = Math.max(...entry.v.split(/\r?\n/).map(line => textMeasure.measureText(line).width)) + 16;
+            let available = sheet.columnData[column - 1]?.w ?? sheet.defaultColumnWidth;
+            let endColumn = column;
+            while (available < textWidth && endColumn < 16384) {
+              available += sheet.columnData[endColumn]?.w ?? sheet.defaultColumnWidth;
+              endColumn++;
+            }
+            sheet.columnCount = Math.max(sheet.columnCount, endColumn + (endColumn < 16384 ? 1 : 0));
+          }
         }
         cells[column - 1] = entry;
       });

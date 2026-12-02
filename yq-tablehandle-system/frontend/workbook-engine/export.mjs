@@ -20,13 +20,14 @@ function applyStyle(cell,style) {
   }
 }
 
-export async function exportCurrentWorkbook(workbook) {
+export async function exportCurrentWorkbook(workbook, printSettings = {}) {
   const snapshot=workbook.save();
   const excel=new ExcelJS.Workbook();
   excel.calcProperties.fullCalcOnLoad=true;
   for(const id of snapshot.sheetOrder) {
     const source=snapshot.sheets[id];
     const sheet=excel.addWorksheet(source.name,{state:source.hidden?'hidden':'visible'});
+    if(printSettings[id]) { sheet.pageSetup=printSettings[id].pageSetup; sheet.headerFooter=printSettings[id].headerFooter; }
     for(const [index,dimension] of Object.entries(source.columnData ?? {})) {
       const column=sheet.getColumn(Number(index)+1);if(dimension.w!=null) column.width=Math.max(0,(dimension.w-5)/7);column.hidden=!!dimension.hd;
     }

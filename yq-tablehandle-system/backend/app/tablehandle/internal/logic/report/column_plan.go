@@ -117,9 +117,6 @@ func PlanColumns(rule ColumnRule, fields []string, records []map[string]string, 
 	}
 	for index, column := range groups {
 		destination := firstCol + 1 + index
-		if destination > lastCol {
-			destination = width + destination - lastCol
-		}
 		for row := firstRow; row <= lastRow; row++ {
 			address, _ := excelize.CoordinatesToCellName(destination, row)
 			plan.Values[address] = column[row]

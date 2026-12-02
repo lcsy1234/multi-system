@@ -10,12 +10,12 @@ func TestColumnPlanPreservesRecordsAndReservedColumns(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for address, expected := range map[string]string{"C2": "Y", "E2": "X", "C3": "6", "E3": "7", "C4": "08", "E4": ""} {
+	for address, expected := range map[string]string{"C2": "Y", "D2": "X", "C3": "6", "D3": "7", "C4": "08", "D4": ""} {
 		if actual := plan.Values[address]; actual != expected {
 			t.Fatalf("%s: got %q want %q", address, actual, expected)
 		}
 	}
-	if _, overwritten := plan.Values["D2"]; overwritten {
+	if _, overwritten := plan.Values["E2"]; overwritten {
 		t.Fatal("reserved column overwritten")
 	}
 	if plan.Columns != 2 || plan.Skipped != 1 || plan.Empty != 1 {
