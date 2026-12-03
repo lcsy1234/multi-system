@@ -52,7 +52,7 @@ for (const [name, slot, key, row, column, merges] of examples) {
         await fieldPicker.fill(key);await fieldPicker.press('Enter');
         await online.getByRole('button',{name:'确认字段绑定'}).click();
       }
-      await page.getByText('查看 ADS 字段和样例值').click();
+      await page.getByText('从 ADS 字段列表添加筛选项').click();
       await page.getByRole('row').filter({has:page.getByText('task_code',{exact:true})}).getByRole('button',{name:'加入筛选'}).click();
       const filter = page.getByLabel('筛选值 1',{exact:true});
       await filter.fill('not-a-task-code');

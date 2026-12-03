@@ -50,8 +50,8 @@ test('通用模板按产线派生，固定筛选同时约束手动和定时取�
       await row.getByRole('button',{name:'配置固定筛选',exact:true}).click();
       await page.getByText(new RegExp(`分类条件.*${line}`)).waitFor();
       await page.getByLabel('筛选值 1',{exact:true}).fill(position);
-      await page.getByRole('button',{name:'将当前字段值设为模板默认值'}).click();
-      await page.getByRole('button',{name:'保存当前模板'}).click();
+      await page.getByRole('button',{name:'保存筛选项'}).click();
+      await page.getByText('筛选项已保存',{exact:true}).first().waitFor();
       const result=page.getByRole('region',{name:'生成的完整报表'});
       await result.locator('iframe').waitFor();
       await page.getByRole('button',{name:'采用本次结果'}).click();

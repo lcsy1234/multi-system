@@ -1445,7 +1445,7 @@ export default function TemplateWorkbench({
           <p role="status">{busy ? '正在读取或保存模板…' : notice}</p>
         </section>
         <fieldset hidden={online && section !== '巡检数据源'} className="desk-panel" disabled={busy || generating}>
-          <InspectionSource
+          <InspectionSource previewRows={sampleRows}
             take={take}
             onTake={online && (detailMode || matrixMode || dynamic || !!draft?.splitFields?.length) ? setTake : undefined}
             detailMode={detailMode}
@@ -1457,15 +1457,17 @@ export default function TemplateWorkbench({
             templateId={draft?.id}
             classification={draft?.classification}
             defaults={draft?.defaults}
-            onDefaults={
-              online && draft
-                ? (defaults) => {
-                    setDraft({ ...draft, defaults });
-                    setDirty(true);
-                    setNotice('默认值已调整，请保存模板');
-                  }
-                : undefined
-            }
+            onSaveFilters={online && draft ? async defaults => {
+              setBusy(true);
+              try {
+                const saved = await storeDraft({ ...draft, filterFields, defaults });
+                setDraft(saved);
+                setDirty(false);
+                setNotice('筛选项已保存');
+              } finally {
+                setBusy(false);
+              }
+            } : undefined}
             onFiltersChange={(filterFields) => {
               if (!draft) return;
               setDraft({ ...draft, filterFields });
@@ -1497,7 +1499,7 @@ export default function TemplateWorkbench({
             onClose={() => setClassifying(false)}
             onSave={async (fields) => {
               setDraft(await storeDraft({ ...draft, splitFields: fields }));
-              setNotice('已保存拆表字段');
+              setDirty(false); setNotice('已保存拆表字段');
               setClassifying(false);
             }}
           />
@@ -1675,7 +1677,7 @@ export default function TemplateWorkbench({
         {report && (!online || section === '巡检数据源') && (
           <section className="desk-panel desk-result" ref={resultPanel} aria-label="生成的完整报表">
             {report.dimensions && outputs ? (
-              <GroupReportTabs key={outputs[0].meta.id} outputs={outputs} templateName={draft?.name ?? ''} active={activeGroup}
+              <GroupReportTabs key={outputs[0].meta.id} outputs={outputs} saveBlocker={dirty || !draft?.version ? '请先点击上方「保存当前模板」，再保存报表。' : undefined} templateName={draft?.name ?? ''} active={activeGroup}
                 onChange={setActiveGroup} register={registerReport} />
             ) : <><h3>本次报表 · {report.name}</h3>
             {online ? (

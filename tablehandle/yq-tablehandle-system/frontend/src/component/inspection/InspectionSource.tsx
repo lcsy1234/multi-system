@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { filePreview } from "../../services/inspectionFile";
+import FieldSamples from "./FieldSamples";
 import styles from "./InspectionSource.module.less";
 import { AutoComplete, Button, DatePicker, Input, InputNumber, Select } from "antd";
 import type { Moment } from 'moment';
@@ -28,7 +29,7 @@ function periodOptions() {
 
 export default function InspectionSource({
   onSelection, onSource, matrixMode, detailMode, take, onTake,
-  previewBindings, filterFields, onFiltersChange, templateId, defaults, onDefaults, classification,
+  previewRows, previewBindings, filterFields, onFiltersChange, templateId, defaults, onSaveFilters, classification,
 }: {
   onSource: (source:SourceMeta)=>void;
   matrixMode: boolean;
@@ -36,14 +37,30 @@ export default function InspectionSource({
   take?:number|null;
   onTake?:(value:number|null)=>void;
   onSelection: (selection?: SourceSelection) => void;
+  previewRows: InspectionRecord[];
   previewBindings: { key: string; field: string; location: string }[];
   filterFields: string[];
   onFiltersChange: (fields: string[]) => void;
   templateId?: string;
   classification?: Classification;
   defaults?:Record<string,string>;
-  onDefaults?:(values:Record<string,string>)=>void;
+  onSaveFilters?:(values:Record<string,string>)=>Promise<void>;
 }) {
+  const [filterNotice, setFilterNotice] = useState('');
+  const [savingFilters, setSavingFilters] = useState(false);
+  async function saveFilters() {
+    if (!onSaveFilters || savingFilters) return;
+    setSavingFilters(true);
+    setFilterNotice('');
+    try {
+      await onSaveFilters(Object.fromEntries(filterFields.filter(key => values[key]).map(key => [key, values[key]])));
+      setFilterNotice('筛选项已保存');
+    } catch (error) {
+      setFilterNotice(error instanceof Error ? error.message : '保存筛选项失败，请重试');
+    } finally {
+      setSavingFilters(false);
+    }
+  }
   const [opening, setOpening] = useState(false);
   const [values, setValues] = useState<Record<string, string>>({});
   const [period, setPeriod] = useState<InspectionPeriod | '自定义'>("不限");
@@ -61,7 +78,8 @@ export default function InspectionSource({
     }>(),
     [sample, setSample] = useState(0);
   const [confirmed, setConfirmed] = useState("");
-  useEffect(() => { setValues(defaults??{}); setPeriod("不限"); setRange(undefined); setDates(null); setKeyword(""); }, [templateId, source?.id, defaults]);
+  useEffect(() => { setValues(defaults ?? {}); }, [templateId, source?.id, defaults]);
+  useEffect(() => { setFilterNotice(''); setPeriod("不限"); setRange(undefined); setDates(null); setKeyword(""); }, [templateId, source?.id]);
   useEffect(() => {
     setChoices({});
     const categorical = filterFields.filter(key => !isTimeField(key));
@@ -132,12 +150,17 @@ export default function InspectionSource({
   const available = (source?.fields ?? []).filter(field=>!isClassificationField(field.key));
   const unused = available.filter(field => !filterFields.includes(field.key));
   const nextField = unused.find(field => !isTimeField(field.key) && field.key !== "task_code") ?? unused[0];
+  function addFilter(key: string) {
+    setFilterNotice('');
+    onFiltersChange([...filterFields, key]);
+  }
   function replaceFilter(oldKey: string, newKey?: string) {
     setValues(previous => {
       const updated = { ...previous };
       delete updated[oldKey];
       return updated;
     });
+    setFilterNotice('');
     onFiltersChange(filterFields.flatMap(key => key !== oldKey ? [key] : newKey ? [newKey] : []));
   }
   return (
@@ -163,7 +186,6 @@ export default function InspectionSource({
             {source.name} · <span>共 {source.count} 条巡检记录</span>
           </p>
           <section aria-label="变量筛选" className={styles.sourceFilters}>
-            {onDefaults&&<Button onClick={()=>onDefaults(Object.fromEntries(filterFields.filter(key=>values[key]).map(key=>[key,values[key]])))}>将当前字段值设为模板默认值</Button>}
             <h4>ADS 数据筛选</h4>
             {classification && <p>分类条件 · {source.fields.find(field=>field.key===classification.key)?.label ?? classification.key}：{classification.label}（{classification.value}）</p>}
             <div className={styles.sourceColumns}>
@@ -199,24 +221,27 @@ export default function InspectionSource({
                       options={available.filter(field => field.key === key || !filterFields.includes(field.key)).map(field => ({value:field.key,label:`${field.label} · ${field.key}`}))} />
                   </div>
                   <div><label htmlFor={`inspection-value-${index}`}>筛选值 {index + 1}</label>
-                    {isTimeField(key) ? <select id={`inspection-value-${index}`} value={values[key] || "不限"} onChange={event => setValues({ ...values, [key]: event.target.value })}>{periodOptions()}</select> : <AutoComplete id={`inspection-value-${index}`} className={styles.filterValue} allowClear showArrow
+                    {isTimeField(key) ? <select id={`inspection-value-${index}`} value={values[key] || "不限"} onChange={event => { setFilterNotice(''); setValues({ ...values, [key]: event.target.value }); }}>{periodOptions()}</select> : <AutoComplete id={`inspection-value-${index}`} className={styles.filterValue} allowClear showArrow
                       placeholder="请选择，或输入名称 / 编码" value={values[key] ?? ""} onFocus={() => setSearch("")}
-                      onSearch={setSearch} onChange={value => setValues(previous => ({ ...previous, [key]: value }))}
+                      onSearch={setSearch} onChange={value => { setFilterNotice(''); setValues(previous => ({ ...previous, [key]: value })); }}
                       options={(choices[key] ?? []).filter(option => option.label.toLowerCase().includes(search.trim().toLowerCase())).slice(0, 200)}
                       notFoundContent={choices[key] ? "暂无匹配选项，可手填完整值" : "正在读取候选值…"} />}
                   </div>
                   <Button htmlType="button" onClick={() => replaceFilter(key)}>移除筛选项 {index + 1}</Button>
                 </div>)}
                 </div>
-                <Button htmlType="button" disabled={!templateId || !nextField} onClick={() => nextField && onFiltersChange([...filterFields, nextField.key])}>添加筛选项</Button>
-              </div>
-              <details><summary>查看 ADS 字段和样例值</summary>
-                <div className={styles.previewScroll}><table aria-label="ADS 字段和样例值"><thead><tr><th>序号</th><th>字段名称</th><th>字段编码</th><th>当前结果中的样例值</th><th>筛选项</th></tr></thead>
+                <Button htmlType="button" disabled={!templateId || !nextField} onClick={() => nextField && addFilter(nextField.key)}>添加筛选项</Button>
+                {onSaveFilters && <Button type="primary" htmlType="button" loading={savingFilters}
+                  style={{marginInlineStart: 8}} onClick={() => void saveFilters()}>保存筛选项</Button>}
+                {filterNotice && <span role="status"> {filterNotice}</span>}
+              <details><summary>从 ADS 字段列表添加筛选项</summary>
+                <div className={styles.previewScroll}><table aria-label="ADS 字段和样例值"><thead><tr><th>序号</th><th>字段名称</th><th>字段编码</th><th>筛选项</th></tr></thead>
                   <tbody>{source.fields.map((field,index) => <tr key={field.key}><td>{index + 1}</td><td>{field.label}</td><td><code>{field.key}</code></td>
-                    <td>{[...new Set(result?.rows.map(row => displayValue(field.key,row.values[index] ?? '')).filter(Boolean))].slice(0,3).join('、') || '—'}</td>
-                    <td><Button disabled={!templateId || isClassificationField(field.key) || filterFields.includes(field.key)} onClick={() => onFiltersChange([...filterFields,field.key])}>{isClassificationField(field.key) ? '分类条件' : filterFields.includes(field.key) ? '已添加' : '加入筛选'}</Button></td>
+                    <td><Button disabled={!templateId || isClassificationField(field.key) || filterFields.includes(field.key)} onClick={() => addFilter(field.key)}>{isClassificationField(field.key) ? '分类条件' : filterFields.includes(field.key) ? '已添加' : '加入筛选'}</Button></td>
                   </tr>)}</tbody></table></div>
               </details>
+              </div>
+              <FieldSamples fields={source.fields} rows={previewRows} total={result?.count ?? 0} />
             </div>
           </section>
           {result?.count === 0 && (

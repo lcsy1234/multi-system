@@ -33,9 +33,9 @@ test('从未绑定的 ADS 字段筛选，逐列写入同一执行时间的明细
       await page.getByRole('button',{name:'确认字段绑定'}).click();
     }
     assert.equal(await page.getByLabel(/^筛选字段 \d/).count(),0);
-    await page.getByText('查看 ADS 字段和样例值').click();
+    await page.getByText('从 ADS 字段列表添加筛选项').click();
     const equipment = page.getByRole('row').filter({hasText:'field_6'});
-    await equipment.getByText('设备乙、设备甲',{exact:true}).waitFor();
+    await page.getByRole('table',{name:'本批记录'}).getByRole('cell',{name:'设备乙',exact:true}).first().waitFor();
     await equipment.getByRole('button',{name:'加入筛选'}).click();
     await page.getByLabel('筛选值 1',{exact:true}).fill('设备甲');
     await page.getByRole('button',{name:'保存模板',exact:true}).click();

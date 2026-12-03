@@ -63,8 +63,6 @@ export default function FormulaEditor({ formula, setFormula, fields, preview, fi
       onChange={(key: string) => insertFormula(`[${key}]`)} />
     {["+", "-", "*", "/", "(", ")", "&"].map(token => <Button htmlType="button" key={token} onClick={() => insertFormula(token)}>{token}</Button>)}
     <p>使用括号调整运算顺序；用 &amp; 拼接文本。文字常量放在英文双引号内。</p>
-    {["cycle_value", "cycle_unit_name"].every(key => fields.some(field => field.key === key)) &&
-      <Button htmlType="button" onClick={() => setFormula("[cycle_value] & [cycle_unit_name]")}>使用执行周期公式（数值＋单位）</Button>}
     <p role="status">{preview?.error ?? (preview?.value !== undefined ? `试算结果：${preview.value}` : "请选择唯一一条巡检记录查看试算结果。")}</p>
   </section>;
 }

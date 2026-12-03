@@ -266,7 +266,7 @@ test("巡检从后端读取，默认跨日期查数；仅应用手动添加的�
     assert.equal(await expression.inputValue(),"[cycle_value][cycle_unit_name]");
     await adoptFormula.click();
     assert.equal(await expression.inputValue(),"[cycle_value] & [cycle_unit_name]");
-    await page.getByRole("button", { name: /使用执行周期公式/ }).click();
+    assert.equal(await page.getByRole("button", { name: /使用执行周期公式/ }).count(), 0);
     await page.getByText("试算结果：2小时", { exact: true }).waitFor();
     await page.getByRole("button", { name: "确认字段绑定" }).click();
     await page.getByRole("button", { name: "编辑 D6", exact: true }).click();
