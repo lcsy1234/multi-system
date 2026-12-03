@@ -10,3 +10,10 @@
 .filterGroups > .filterRow { flex: 0 1 32rem; max-width: 100%; }
 .filterGroups .filterRow > div { flex: 1 1 9rem; }
 .filterGroups .fieldSearch, .filterGroups .filterValue { width: 100%; }
+
+.sourceFilters { container: inspection-source / inline-size; }
+.sourceColumns { display: grid; gap: 16px; }
+.sourceColumns > * { min-width: 0; }
+@container inspection-source (min-width: 54rem) {
+  .sourceColumns { grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); align-items: start; }
+}

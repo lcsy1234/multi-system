@@ -155,57 +155,61 @@ export default function InspectionSource({
           <p>
             {source.name} · <span>共 {source.count} 条巡检记录</span>
           </p>
-          <section aria-label="变量筛选">
+          <section aria-label="变量筛选" className={styles.sourceFilters}>
             {onDefaults&&<Button onClick={()=>onDefaults(Object.fromEntries(filterFields.filter(key=>values[key]).map(key=>[key,values[key]])))}>将当前字段值设为模板默认值</Button>}
             <h4>ADS 数据筛选</h4>
-            <details><summary>查看 ADS 字段和样例值</summary>
-              <div className={styles.previewScroll}><table aria-label="ADS 字段和样例值"><thead><tr><th>字段名称</th><th>字段编码</th><th>当前结果中的样例值</th><th>筛选项</th></tr></thead>
-                <tbody>{available.map((field,index) => <tr key={field.key}><td>{field.label}</td><td><code>{field.key}</code></td>
-                  <td>{[...new Set(result?.rows.map(row => displayValue(field.key,row.values[index] ?? '')).filter(Boolean))].slice(0,3).join('、') || '—'}</td>
-                  <td><Button disabled={!templateId || filterFields.includes(field.key)} onClick={() => onFiltersChange([...filterFields,field.key])}>{filterFields.includes(field.key) ? '已添加' : '加入筛选'}</Button></td>
-                </tr>)}</tbody></table></div>
-            </details>
-            <div className={styles.filterBar}>
-            <label>巡检执行时间范围（{executionField}）
-              <select value={period} onChange={event => setPeriod(event.target.value as typeof period)}>
-                {periodOptions()}<option>自定义</option>
-              </select>
-            </label>
-            {period === '自定义' && <div className={styles.filterRow}>
-              <DatePicker.RangePicker value={dates} showTime={withTime} format={withTime ? 'YYYY-MM-DD HH:mm:ss' : 'YYYY-MM-DD'}
-                placeholder={['开始时间','结束时间']} onChange={next=>{
-                  const start=next?.[0], end=next?.[1];
-                  setDates(start && end ? [start,end] : null);
-                  const format=withTime ? 'YYYY-MM-DD HH:mm:ss' : 'YYYY-MM-DD';
-                  setRange(start && end ? {start:start.format(format),end:end.clone().add(1,withTime ? 'second' : 'day').format(format)} : undefined);
-                }} />
-              <label><input type="checkbox" checked={withTime} onChange={event=>{setWithTime(event.target.checked);setRange(undefined);setDates(null);}} /> 精确到秒</label>
-              {incompleteRange && <span>请选择开始和结束时间。</span>}
-            </div>}
-            <label>搜索预览记录
-              <Input type="search" value={keyword} onChange={event => setKeyword(event.target.value)} placeholder="输入任务编码或任务名称，支持部分匹配" />
-            </label>
-            {onTake && <label>本次截取条数 <InputNumber aria-label="本次截取条数" value={take} onChange={onTake} min={1} precision={0} /></label>}
-            </div>
-            <p>{available.length ? "时间字段按北京时间选择范围，本周为周一至周日；其他字段可搜索名称或编码。多项条件须同时匹配。" : "请选择模板以配置筛选项。"}</p>
-            <div className={styles.filterGroups}>
-            {filterFields.map((key, index) => <div className={styles.filterRow} key={key}>
-              <div><label htmlFor={`inspection-field-${index}`}>筛选字段 {index + 1}</label>
-                <Select id={`inspection-field-${index}`} className={styles.fieldSearch} showSearch listHeight={192}
-                  value={key} onChange={next => replaceFilter(key,next)} optionFilterProp="label" notFoundContent="没有匹配的字段"
-                  options={available.filter(field => field.key === key || !filterFields.includes(field.key)).map(field => ({value:field.key,label:`${field.label} · ${field.key}`}))} />
+            <div className={styles.sourceColumns}>
+              <div>
+                <div className={styles.filterBar}>
+                <label>巡检执行时间范围（{executionField}）
+                  <select value={period} onChange={event => setPeriod(event.target.value as typeof period)}>
+                    {periodOptions()}<option>自定义</option>
+                  </select>
+                </label>
+                {period === '自定义' && <div className={styles.filterRow}>
+                  <DatePicker.RangePicker value={dates} showTime={withTime} format={withTime ? 'YYYY-MM-DD HH:mm:ss' : 'YYYY-MM-DD'}
+                    placeholder={['开始时间','结束时间']} onChange={next=>{
+                      const start=next?.[0], end=next?.[1];
+                      setDates(start && end ? [start,end] : null);
+                      const format=withTime ? 'YYYY-MM-DD HH:mm:ss' : 'YYYY-MM-DD';
+                      setRange(start && end ? {start:start.format(format),end:end.clone().add(1,withTime ? 'second' : 'day').format(format)} : undefined);
+                    }} />
+                  <label><input type="checkbox" checked={withTime} onChange={event=>{setWithTime(event.target.checked);setRange(undefined);setDates(null);}} /> 精确到秒</label>
+                  {incompleteRange && <span>请选择开始和结束时间。</span>}
+                </div>}
+                <label>搜索预览记录
+                  <Input type="search" value={keyword} onChange={event => setKeyword(event.target.value)} placeholder="输入任务编码或任务名称，支持部分匹配" />
+                </label>
+                {onTake && <label>本次截取条数 <InputNumber aria-label="本次截取条数" value={take} onChange={onTake} min={1} precision={0} /></label>}
+                </div>
+                <p>{available.length ? "时间字段按北京时间选择范围，本周为周一至周日；其他字段可搜索名称或编码。多项条件须同时匹配。" : "请选择模板以配置筛选项。"}</p>
+                <div className={styles.filterGroups}>
+                {filterFields.map((key, index) => <div className={styles.filterRow} key={key}>
+                  <div><label htmlFor={`inspection-field-${index}`}>筛选字段 {index + 1}</label>
+                    <Select id={`inspection-field-${index}`} className={styles.fieldSearch} showSearch listHeight={192}
+                      value={key} onChange={next => replaceFilter(key,next)} optionFilterProp="label" notFoundContent="没有匹配的字段"
+                      options={available.filter(field => field.key === key || !filterFields.includes(field.key)).map(field => ({value:field.key,label:`${field.label} · ${field.key}`}))} />
+                  </div>
+                  <div><label htmlFor={`inspection-value-${index}`}>筛选值 {index + 1}</label>
+                    {isTimeField(key) ? <select id={`inspection-value-${index}`} value={values[key] || "不限"} onChange={event => setValues({ ...values, [key]: event.target.value })}>{periodOptions()}</select> : <AutoComplete id={`inspection-value-${index}`} className={styles.filterValue} allowClear showArrow
+                      placeholder="请选择，或输入名称 / 编码" value={values[key] ?? ""} onFocus={() => setSearch("")}
+                      onSearch={setSearch} onChange={value => setValues(previous => ({ ...previous, [key]: value }))}
+                      options={(choices[key] ?? []).filter(option => option.label.toLowerCase().includes(search.trim().toLowerCase())).slice(0, 200)}
+                      notFoundContent={choices[key] ? "暂无匹配选项，可手填完整值" : "正在读取候选值…"} />}
+                  </div>
+                  <Button htmlType="button" onClick={() => replaceFilter(key)}>移除筛选项 {index + 1}</Button>
+                </div>)}
+                </div>
+                <Button htmlType="button" disabled={!templateId || !nextField} onClick={() => nextField && onFiltersChange([...filterFields, nextField.key])}>添加筛选项</Button>
               </div>
-              <div><label htmlFor={`inspection-value-${index}`}>筛选值 {index + 1}</label>
-                {isTimeField(key) ? <select id={`inspection-value-${index}`} value={values[key] || "不限"} onChange={event => setValues({ ...values, [key]: event.target.value })}>{periodOptions()}</select> : <AutoComplete id={`inspection-value-${index}`} className={styles.filterValue} allowClear showArrow
-                  placeholder="请选择，或输入名称 / 编码" value={values[key] ?? ""} onFocus={() => setSearch("")}
-                  onSearch={setSearch} onChange={value => setValues(previous => ({ ...previous, [key]: value }))}
-                  options={(choices[key] ?? []).filter(option => option.label.toLowerCase().includes(search.trim().toLowerCase())).slice(0, 200)}
-                  notFoundContent={choices[key] ? "暂无匹配选项，可手填完整值" : "正在读取候选值…"} />}
-              </div>
-              <Button htmlType="button" onClick={() => replaceFilter(key)}>移除筛选项 {index + 1}</Button>
-            </div>)}
+              <details><summary>查看 ADS 字段和样例值</summary>
+                <div className={styles.previewScroll}><table aria-label="ADS 字段和样例值"><thead><tr><th>字段名称</th><th>字段编码</th><th>当前结果中的样例值</th><th>筛选项</th></tr></thead>
+                  <tbody>{available.map((field,index) => <tr key={field.key}><td>{field.label}</td><td><code>{field.key}</code></td>
+                    <td>{[...new Set(result?.rows.map(row => displayValue(field.key,row.values[index] ?? '')).filter(Boolean))].slice(0,3).join('、') || '—'}</td>
+                    <td><Button disabled={!templateId || filterFields.includes(field.key)} onClick={() => onFiltersChange([...filterFields,field.key])}>{filterFields.includes(field.key) ? '已添加' : '加入筛选'}</Button></td>
+                  </tr>)}</tbody></table></div>
+              </details>
             </div>
-            <Button htmlType="button" disabled={!templateId || !nextField} onClick={() => nextField && onFiltersChange([...filterFields, nextField.key])}>添加筛选项</Button>
           </section>
           {result?.count === 0 && (
             <p>
