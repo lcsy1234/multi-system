@@ -28,6 +28,7 @@ export default function Sheet({
   isSelected?: (address:string)=>boolean;
 }) {
   const extension = useMemo(() => {
+    if (annotations) return { spans: new Map<string, number>(), columns: 0 };
     const measure = document.createElement("canvas").getContext("2d");
     const spans = new Map<string, number>();
     let columns = 0;
@@ -76,9 +77,10 @@ export default function Sheet({
                       onClick={editable && !editor ? () => onEdit(cell.address, edits?.[cell.address] ?? (cell.formulaText ? "="+cell.formulaText : text)) : undefined}
                       style={{
                         ...cell.style,
+                        ...(annotations ? { whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' } : {}),
                         ...(backgroundColor ? {backgroundColor} : {}),
                         ...(isSelected?.(cell.address) ? {boxShadow:'inset 0 0 0 2px #1677ff'} : {}),
-                        overflow: spill || editor || note ? "visible" : "hidden",
+                        overflow: editor || (!annotations && spill) ? "visible" : "hidden",
                       }}
                       rowSpan={cell.rowSpan}
                       colSpan={cell.colSpan ?? (extension.spans.get(cell.address) ?? 0) + 1}
