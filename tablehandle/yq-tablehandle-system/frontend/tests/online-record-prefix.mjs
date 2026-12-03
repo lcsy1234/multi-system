@@ -27,13 +27,23 @@ test('动态列从 168 条中默认截取 100 条，自定义跨页条数后导�
     await field.fill('exec_value'); await field.press('Enter');
     await page.getByRole('button',{name:'确认字段绑定'}).click();
     await page.getByRole('button',{name:'保存模板',exact:true}).click();
+    const generated = count => page.waitForResponse(response => response.url().endsWith('/api/column-reports') &&
+      response.ok() && response.request().postDataJSON()?.take === count);
+    const initial = generated(100);
     await page.getByRole('button',{name:'固定筛选',exact:true}).click();
+    await initial;
     const take = page.getByLabel('本次截取条数',{exact:true});
     assert.equal(await take.inputValue(),'100');
-    for (const requested of [100,5,123,200]) {
+    for (const requested of [5,123,200]) {
       const actual = Math.min(requested,168);
+      const result = generated(actual);
       await take.fill(String(requested)); await take.press('Tab');
-      await page.getByText(`核对回填明细（${actual} 条）`,{exact:true}).waitFor();
+      const workbook = new ExcelJS.Workbook();
+      await workbook.xlsx.load(Buffer.from((await (await result).json()).workbook, 'base64'));
+      assert.deepEqual(workbook.worksheets[0].getRow(2).values.slice(2), records.slice(0,actual).map(record => record.values[0]));
+      const panel = page.getByRole('region', { name: '生成的完整报表' });
+      await panel.locator('iframe[title="模板原件"], iframe[title="在线报表"]').waitFor();
+      assert.equal(await panel.locator('summary').count(), 0);
       if (requested===123) {
         await page.getByRole('button',{name:'采用本次结果'}).click();
         const download = page.waitForEvent('download');

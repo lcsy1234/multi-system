@@ -73,8 +73,9 @@ for (const [name, slot, key, row, column, merges] of examples) {
         assert.equal(String(workbook.worksheets[0].getCell(row+1,column+1).value),record.values[field]);
         assert.equal(workbook.worksheets[0].model.merges.length,merges);
       }
-      const ledger=page.locator('details').filter({has:page.getByText('核对回填明细（1 条）',{exact:true})});
-      await ledger.locator('summary').click();assert.ok((await ledger.locator('tbody').innerText()).includes(record.values[field]));
+      const resultPanel = page.getByRole('region', { name: '生成的完整报表' });
+      await resultPanel.locator('iframe[title="在线报表"]').waitFor();
+      assert.equal(await resultPanel.locator('summary').count(), 0);
       await page.getByRole('button',{name:'保存在线报表'}).click();
       await page.getByText('在线报表已保存到本机。').waitFor();
       if (process.env.E2E_ARTIFACT_DIR && name.includes('动态列')) {

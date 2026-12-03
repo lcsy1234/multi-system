@@ -11,7 +11,7 @@ import { fillDynamicRows } from "../../utils/dynamicReport";
 import { detailRowNumber, fillDetailRows } from '../../utils/inspectionDetailRows';
 import { inspectionMatrix, matrixSlot, fillInspectionMatrix } from '../../utils/inspectionMatrix';
 import styles from "./TemplateWorkbench.module.less";
-import { Button, Modal, Select, Table } from "antd";
+import { Button, Modal, Select } from "antd";
 import { bindingTargets, coords, colName, exportWorkbook, openSheets, templateFieldName, type SheetView } from "../../utils/templateSheet";
 import {
   listDrafts,
@@ -284,9 +284,8 @@ export default function TemplateWorkbench({ online = false, section, onSection }
     const all=online ? prefix : {count:selection.count,rows:prefix.rows.slice(0,reportRecordLimit)};
     const {values,missing,result,actual}=await renderBatch(sheets,draft,selection,detailRecords,all,online ? take ?? reportRecordLimit : reportRecordLimit);
     if ((matrixMode || detailMode) && !all.count) result.notes.push('无匹配明细');
-    if(online && bounded) result.notes.push(`命中 ${selection.count} 条，本次截取前 ${target} 条。`);
-    else if (matrixMode && all.count > reportRecordLimit) result.notes.push(`动态列命中 ${all.count} 条，本次仅填入前 ${reportRecordLimit} 条。`);
-    await exportBatch(draft,selection,detailRecords,bounded,result,values,missing,current,actual);
+    if (!online && matrixMode && all.count > reportRecordLimit) result.notes.push(`动态列命中 ${all.count} 条，本次仅填入前 ${reportRecordLimit} 条。`);
+    await exportBatch(draft,selection,detailRecords,result,values,missing,current,actual);
   }
   async function renderBatch(sheets:SheetView[],draft:TemplateDraft,selection:SourceSelection,detailRecords:SourceSelection['rows'],all:Pick<SourceSelection,'count'|'rows'>,limit:number) {
     const used=new Map<string,number>();
@@ -386,7 +385,7 @@ export default function TemplateWorkbench({ online = false, section, onSection }
     }
     return ()=>{active=false;};
   },[previewMode,selection,draft,view,sampleRows,layouts,sourceMeta]);
-  async function exportBatch(draft:TemplateDraft,selection:SourceSelection,detailRecords:SourceSelection['rows'],bounded:boolean,result:Awaited<ReturnType<typeof fillDynamicRows>>,values:Record<string,Record<string,string>>,missing:string[],current:()=>boolean,actual:number) {
+  async function exportBatch(draft:TemplateDraft,selection:SourceSelection,detailRecords:SourceSelection['rows'],result:Awaited<ReturnType<typeof fillDynamicRows>>,values:Record<string,Record<string,string>>,missing:string[],current:()=>boolean,actual:number) {
     let original = draft.columnWidths ? await exportWorkbook(draft.original,originalSheets,{},undefined,draft.columnWidths) : draft.original;
     const backendLayouts = {...layouts};
     const backendFields = [...selection.meta.fields];
@@ -447,12 +446,7 @@ export default function TemplateWorkbench({ online = false, section, onSection }
     runMeta.current={id:crypto.randomUUID(),filled:actual};
     const code=selection.row?.code ?? "筛选结果";
     const name = `${draft.name.replace(/\.xlsx$/i, "")}-${code}.xlsx`;
-    const columns=online ? sheets.flatMap(sheet=>{
-      const rule=layouts?.[sheet.name];
-      const keys=rule ? [...new Set(rule.mode==='block'?Object.values(rule.blockBindings ?? {}):rule.mode==='batch'?[rule.header,rule.item,rule.value]:[rule.header,...Object.values(rule.lines)])] : [];
-      return [...keys.map(key=>({title:`${sheet.name} · ${selection.meta.fields.find(field=>field.key===key)?.label ?? key}`,bound:key})),...Object.entries(draft.bindings?.[sheet.name] ?? {}).map(([address,bound])=>({title:`${sheet.name} ${address} · ${typeof bound==='string' ? selection.meta.fields.find(field=>field.key===bound)?.label ?? bound : '计算值'}`,bound}))];}) : [];
-    const list=columns.length ? {columns:columns.map(item=>item.title),rows:(bounded ? detailRecords : selection.row ? [selection.row] : []).map(record=>columns.map(item=>resolveBinding(item.bound,record).value ?? ''))} : undefined;
-    setReport({name,date:sourceDay(selection.row?.values[selection.meta.fields.findIndex(field=>field.key===executionField)]),code,sheets:result.sheets,values,missing:[...new Set(missing)],url,notes:result.notes,original:draft.original,list});
+    setReport({name,date:sourceDay(selection.row?.values[selection.meta.fields.findIndex(field=>field.key===executionField)]),code,sheets:result.sheets,values,missing:[...new Set(missing)],url,notes:result.notes,original:draft.original});
     setReportIndex(index);
     if (!online) downloadFile(url, name);
   }
@@ -774,16 +768,7 @@ export default function TemplateWorkbench({ online = false, section, onSection }
       {report && (!online || section==='巡检数据源') && (
         <section className="desk-panel desk-result" ref={resultPanel} aria-label="生成的完整报表">
           <h3>本次报表 · {report.name}</h3>
-          {online && report.list && <details><summary>核对回填明细（{report.list.rows.length} 条）</summary><Table size="small" scroll={{x:true}} pagination={{pageSize:10,showSizeChanger:false}} rowKey="id" dataSource={report.list.rows.map((row,id)=>({...row,id}))} columns={report.list.columns.map((title,index)=>({title,key:index,dataIndex:String(index)}))}/></details>}
-          {online ? <>
-            <p>{report.notes.join('；')}</p>
-            {report.missing.length > 0 && (
-              <details key={report.url}>
-                <summary>缺少值（{report.missing.length} 项）</summary>
-                <p className={styles.missingLocations}>{report.missing.join('、')}</p>
-              </details>
-            )}
-            <OnlineWorkbook key={`${report.url}:${accepted}`} name={report.name} url={report.url} readonly={!accepted} runId={accepted?runMeta.current?.id:undefined} /></> : <ReportEditor key={report.url} report={report} initialIndex={reportIndex} />}
+          {online ? <OnlineWorkbook key={`${report.url}:${accepted}`} name={report.name} url={report.url} readonly={!accepted} runId={accepted?runMeta.current?.id:undefined} /> : <ReportEditor key={report.url} report={report} initialIndex={reportIndex} />}
         </section>
       )}
     </section>
