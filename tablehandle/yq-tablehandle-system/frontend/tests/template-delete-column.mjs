@@ -35,6 +35,21 @@ test('模板校对在线删空白列，已保存的模板生成副本', { skip: 
     await page.keyboard.press('Backspace');
     await page.keyboard.insertText('在线校对');
     await page.keyboard.press('Enter');
+    await page.locator('iframe[title="在线模板编辑器"]').evaluate(element => element.scrollIntoView({ block: 'center' }));
+    const box = await canvas.boundingBox();
+    assert.ok(box);
+    let edge;
+    for (let x = 235; x < 500; x += 3) {
+      await page.mouse.move(box.x + x, box.y + 9);
+      if (await canvas.evaluate(element => getComputedStyle(element).cursor) === 'col-resize') {
+        edge = x;
+        break;
+      }
+    }
+    assert.ok(edge, '应能在列头找到拖拽列宽的边界');
+    await page.mouse.down();
+    await page.mouse.move(box.x + edge + 42, box.y + 9, { steps: 6 });
+    await page.mouse.up();
     const [saved] = await Promise.all([saving(), button('保存模板').click()]);
     assert.ok(saved.ok(), await saved.text());
     const readTemplate = async (templateName) => {
@@ -43,13 +58,17 @@ test('模板校对在线删空白列，已保存的模板生成副本', { skip: 
       assert.ok(entry, templateName);
       return (await page.request.get(url + '/api/report-templates/' + entry.id)).json();
     };
-    assert.equal((await readTemplate(name + '.xlsx')).config.edits['模版'].C6, '在线校对');
+    const firstConfig = (await readTemplate(name + '.xlsx')).config;
+    assert.equal(firstConfig.edits['模版'].C6, '在线校对');
+    const resized = firstConfig.columnWidths['模版']['3'];
+    assert.ok(resized > 0, '拖拽后保存 C 列的新宽度');
     await page.getByRole('status').filter({ hasText: '已保存到模板台账' }).waitFor();
     const template = page.locator('details.desk-editor');
     if (await template.getAttribute('open') === null) await template.locator('summary').click();
-    await button('删除空白列').click();
-    const column = page.getByRole('textbox', { name: '列字母' });
-    await column.fill('C');
+    assert.equal(await button('删除空白列').count(), 0);
+    await page.locator('iframe[title="在线模板编辑器"]').evaluate(element => element.scrollIntoView({ block: 'center' }));
+    await canvas.click({button:'right', position:{x:225,y:10}});
+    await frame.getByText('删除选中列', { exact: true }).click();
     await button('删除此列').click();
     await page.getByRole('dialog', { name: '删除空白列' }).getByText(/C6 已设置模板文字或规则/).waitFor();
     await page.getByRole('dialog', { name: '删除空白列' }).locator('.ant-modal-close').click();
@@ -57,7 +76,7 @@ test('模板校对在线删空白列，已保存的模板生成副本', { skip: 
     await page.locator('iframe[title="在线模板编辑器"]').evaluate(element => element.scrollIntoView({ block: 'center' }));
     await canvas.click({button:'right', position:{x:84,y:10}});
     await frame.getByText('删除选中列', { exact: true }).click();
-    assert.equal(await column.inputValue(), 'B');
+    await page.getByRole('dialog', { name: '删除空白列' }).getByText(/的 B 列后/).waitFor();
     const [deleted] = await Promise.all([
       page.waitForResponse(response => response.url().endsWith('/api/template-columns/delete-blank'), { timeout: 8000 }),
       button('删除此列').click(),
@@ -71,7 +90,9 @@ test('模板校对在线删空白列，已保存的模板生成副本', { skip: 
     const [copy] = await Promise.all([saving(), button('保存模板').click()]);
     assert.ok(copy.ok(), await copy.text());
     assert.equal((await readTemplate(name + '.xlsx')).config.edits['模版'].C6, '在线校对');
-    assert.equal((await readTemplate(name + '（删 B 列）.xlsx')).config.edits['模版'].B6, '在线校对');
+    const copied = (await readTemplate(name + '（删 B 列）.xlsx')).config;
+    assert.equal(copied.edits['模版'].B6, '在线校对');
+    assert.equal(copied.columnWidths['模版']['2'], resized);
   } finally {
     await browser.close();
   }

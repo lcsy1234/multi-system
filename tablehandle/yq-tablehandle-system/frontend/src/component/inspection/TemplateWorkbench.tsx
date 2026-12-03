@@ -11,7 +11,7 @@ import { fillDynamicRows } from "../../utils/dynamicReport";
 import { detailRowNumber, fillDetailRows } from '../../utils/inspectionDetailRows';
 import { inspectionMatrix, matrixSlot, fillInspectionMatrix } from '../../utils/inspectionMatrix';
 import styles from "./TemplateWorkbench.module.less";
-import { Button, Input, Modal, Select, Table } from "antd";
+import { Button, Modal, Select, Table } from "antd";
 import { bindingTargets, coords, colName, exportWorkbook, openSheets, templateFieldName, type SheetView } from "../../utils/templateSheet";
 import {
   listDrafts,
@@ -87,7 +87,11 @@ export default function TemplateWorkbench({ online = false, section, onSection }
   const resultPanel = useRef<HTMLElement>(null);
   useEffect(() => { setReport(undefined); setAccepted(false); setReportError(""); }, [selection, draft,take,sessionLayouts]);
   useEffect(() => { if (report) resultPanel.current?.scrollIntoView({ block: "start" }); }, [report]);
-  const [sheets, setSheets] = useState<SheetView[]>([]);
+  const [originalSheets, setSheets] = useState<SheetView[]>([]);
+  const sheets = useMemo(() => originalSheets.map(sheet => {
+    const widths = draft?.columnWidths?.[sheet.name];
+    return widths ? { ...sheet, widths: sheet.widths.map((width, index) => widths[index + 1] ?? width) } : sheet;
+  }), [originalSheets, draft?.columnWidths]);
   const [previewFile,setPreviewFile]=useState<Blob>();
   const [previewError,setPreviewError]=useState('');
   useEffect(()=>{
@@ -95,8 +99,8 @@ export default function TemplateWorkbench({ online = false, section, onSection }
     let active=true;
     setPreviewError('');setPreviewFile(undefined);
     if(online && draft && previewMode==='draft') {
-      if(!Object.values(draft.edits).some(edits=>Object.keys(edits).length) && !Object.values(draft.conditions ?? {}).some(rules=>rules.length)) setPreviewFile(draft.original);
-      else exportWorkbook(draft.original,sheets.map(sheet=>({...sheet,conditions:draft.conditions?.[sheet.name]})),{},draft.edits).then(file=>{if(active)setPreviewFile(file);},error=>{if(active)setPreviewError(String(error));});
+      if(!draft.columnWidths && !Object.values(draft.edits).some(edits=>Object.keys(edits).length) && !Object.values(draft.conditions ?? {}).some(rules=>rules.length)) setPreviewFile(draft.original);
+      else exportWorkbook(draft.original,sheets.map(sheet=>({...sheet,conditions:draft.conditions?.[sheet.name]})),{},draft.edits,draft.columnWidths).then(file=>{if(active)setPreviewFile(file);},error=>{if(active)setPreviewError(String(error));});
     }
     return ()=>{active=false;};
   },[draft,sheets,online,previewMode]);
@@ -173,6 +177,17 @@ export default function TemplateWorkbench({ online = false, section, onSection }
   function confirmColumnDeletion(sheet: string, column: string) {
     setColumnError("");
     setColumnToDelete({ sheet, column });
+  }
+  function applyTemplateWidths(sheet: string, widths: Record<number, number>) {
+    const current = activeDraft.current;
+    if (!draft || current?.id !== draft.id || !Object.keys(widths).length) return;
+    const next = { ...current, columnWidths: {
+      ...current.columnWidths, [sheet]: { ...current.columnWidths?.[sheet], ...widths },
+    } };
+    activeDraft.current = next;
+    inlineDraft.current = next;
+    setDraft(next);
+    setDirty(true);
   }
   async function deleteColumn() {
     if (!draft || !columnToDelete) return;
@@ -372,7 +387,7 @@ export default function TemplateWorkbench({ online = false, section, onSection }
     return ()=>{active=false;};
   },[previewMode,selection,draft,view,sampleRows,layouts,sourceMeta]);
   async function exportBatch(draft:TemplateDraft,selection:SourceSelection,detailRecords:SourceSelection['rows'],bounded:boolean,result:Awaited<ReturnType<typeof fillDynamicRows>>,values:Record<string,Record<string,string>>,missing:string[],current:()=>boolean,actual:number) {
-    let original = draft.original;
+    let original = draft.columnWidths ? await exportWorkbook(draft.original,originalSheets,{},undefined,draft.columnWidths) : draft.original;
     const backendLayouts = {...layouts};
     const backendFields = [...selection.meta.fields];
     const backendRecords = detailRecords.map(record => ({...record, values: [...record.values]}));
@@ -560,7 +575,6 @@ export default function TemplateWorkbench({ online = false, section, onSection }
             <Button htmlType="button" aria-expanded={showBindings} onClick={() => switchMode(showBindings ? "draft" : "bindings")}>
               {showBindings ? "收起绑定变量" : "绑定变量"}
             </Button>
-            {online && <Button onClick={() => { if (leaveCell()) confirmColumnDeletion(view.name, ""); }}>删除空白列</Button>}
             <Button aria-expanded={previewMode==='conditions'} onClick={()=>switchMode(previewMode==='conditions'?'draft':'conditions')}>条件格式</Button>
             {canPreviewData && <Button className={styles.dataToggle} aria-expanded={showData} onClick={()=>setShowData(open=>!open)}>数据预览</Button>}
             </div>
@@ -585,7 +599,7 @@ export default function TemplateWorkbench({ online = false, section, onSection }
               </>}
             </section>}
             {online && previewMode === 'draft' ? (previewFile ? <OnlineWorkbook key={draft.id} file={previewFile} name={draft.name}
-              templateEditing={{ activeSheet: view.name, handle: templateEditor, onEdits: applyTemplateEdits, onDeleteColumn: confirmColumnDeletion }} /> : <p role="status">{previewError || '正在准备模板预览…'}</p>) : <div className={`template-preview${compare ? " comparing" : showData ? ` ${styles.withSamples}` : ""}`}>
+              templateEditing={{ activeSheet: view.name, handle: templateEditor, onEdits: applyTemplateEdits, onWidths: applyTemplateWidths, onDeleteColumn: confirmColumnDeletion }} /> : <p role="status">{previewError || '正在准备模板预览…'}</p>) : <div className={`template-preview${compare ? " comparing" : showData ? ` ${styles.withSamples}` : ""}`}>
               <Sheet
                 view={{...view,conditions:draft.conditions?.[view.name]}}
                 label="模板草稿"
@@ -596,7 +610,7 @@ export default function TemplateWorkbench({ online = false, section, onSection }
                 isSelected={previewMode==='conditions'?address=>address===conditionRange:undefined}
                 onEdit={previewMode === "draft" ? undefined : previewMode==='conditions'?setConditionRange:selectCell}
               />
-              {compare && <Sheet view={view} label="原件" onEdit={selectCell} />}
+              {compare && <Sheet view={originalSheets[index]} label="原件" onEdit={selectCell} />}
               {canPreviewData && showData && <FieldSamples fields={selection?.meta.fields ?? []} rows={sampleRows} total={selection?.count ?? 0}/>}
             </div>}
             {edit && compare && (
@@ -707,7 +721,7 @@ export default function TemplateWorkbench({ online = false, section, onSection }
                   const saved = await storeDraft({ ...latest, updated: Date.now() });
                   const current=activeDraft.current;
                   if (current?.id === latest.id && current !== latest) {
-                    const next = { ...saved, edits: current.edits };
+                    const next = { ...saved, edits: current.edits, columnWidths: current.columnWidths };
                     inlineDraft.current = next;
                     setDraft(next);
                     setNotice('已保存，表格还有后续改动。');
@@ -726,9 +740,7 @@ export default function TemplateWorkbench({ online = false, section, onSection }
       {online && draft && view && <Modal title="删除空白列" visible={columnToDelete !== undefined}
         okText="删除此列" okButtonProps={{"aria-label": "删除此列", disabled: busy || !columnToDelete?.column.trim()}}
         onCancel={() => { if (!busy) setColumnToDelete(undefined); }} onOk={() => void deleteColumn()}>
-        <p>工作表 {columnToDelete?.sheet}。右侧列会左移。{draft.version ? '删列后可将结果保存为新模板。' : '删列后请保存当前模板。'}</p>
-        <label>列字母 <Input maxLength={3} placeholder="例如 B" value={columnToDelete?.column ?? ""} disabled={busy}
-          onChange={event => { if (columnToDelete) setColumnToDelete({...columnToDelete, column: event.target.value}); }} /></label>
+        <p>删除工作表「{columnToDelete?.sheet}」的 {columnToDelete?.column} 列后，右侧列会左移。{draft.version ? '结果可保存为新模板。' : '请保存当前模板。'}</p>
         {columnError && <p role="alert">{columnError}</p>}
       </Modal>}
       <p role="status">{busy ? "正在读取或保存模板…" : notice}</p>

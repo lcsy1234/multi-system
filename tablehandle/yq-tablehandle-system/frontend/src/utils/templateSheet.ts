@@ -314,7 +314,7 @@ export async function openSheets(original: Blob) {
   return views;
 }
 
-export async function exportWorkbook(original: Blob, sheets: SheetView[], values: Record<string, Record<string, string>>, manual?: Record<string,Record<string,string>>) {
+export async function exportWorkbook(original: Blob, sheets: SheetView[], values: Record<string, Record<string, string>>, manual?: Record<string,Record<string,string>>, columnWidths?: Record<string,Record<number,number>>) {
   let total = 0;
   const parts = unzipSync(new Uint8Array(await original.arrayBuffer()), { filter(entry) {
     total += entry.originalSize;
@@ -327,9 +327,31 @@ export async function exportWorkbook(original: Blob, sheets: SheetView[], values
   }
   for (const sheet of sheets) {
     const changes = Object.entries({...values[sheet.name], ...manual?.[sheet.name]});
-    if (!changes.length && !sheet.detailExpansion?.extra && !sheet.conditions?.length) continue;
+    const widths = Object.entries(columnWidths?.[sheet.name] ?? {});
+    if (!widths.length && !changes.length && !sheet.detailExpansion?.extra && !sheet.conditions?.length) continue;
     const xml = parseXml(parts[sheet.path]);
     const data = elements(xml, "sheetData")[0];
+    if (widths.length) {
+      let cols = elements(xml, 'cols')[0];
+      if (!cols) { cols = xml.createElementNS(main,'cols'); data.parentNode!.insertBefore(cols,data); }
+      for (const [key, pixels] of widths) {
+        const column = Number(key);
+        const defs = elements(cols,'col');
+        const old = defs.find(def => numeric(def,'min',1)<=column && numeric(def,'max',1)>=column);
+        const updated = old ? old.cloneNode(true) as Element : xml.createElementNS(main,'col');
+        if (old) {
+          for (const [from,to] of [[numeric(old,'min',1),column-1],[column+1,numeric(old,'max',1)]]) {
+            if (from>to) continue;
+            const part = old.cloneNode(true) as Element;
+            part.setAttribute('min',String(from)); part.setAttribute('max',String(to)); cols.insertBefore(part,old);
+          }
+          old.remove();
+        }
+        updated.setAttribute('min',key); updated.setAttribute('max',key);
+        updated.setAttribute('width',String(Math.max(0, (pixels-5)/7))); updated.setAttribute('customWidth','1');
+        cols.insertBefore(updated,elements(cols,'col').find(def=>numeric(def,'min',1)>column) ?? null);
+      }
+    }
     if (sheet.detailExpansion?.extra) {
       const {prototype,extra,end=prototype} = sheet.detailExpansion;
       const height=end-prototype+1;

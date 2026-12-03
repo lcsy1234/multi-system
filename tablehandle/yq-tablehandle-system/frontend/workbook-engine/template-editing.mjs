@@ -1,4 +1,4 @@
-import { RemoveColByRangeCommand, RemoveColCommand, SetRangeValuesMutation } from '@univerjs/sheets';
+import { DeltaColumnWidthCommand, RemoveColByRangeCommand, RemoveColCommand, SetColWidthCommand, SetRangeValuesMutation, SetWorksheetColWidthMutation } from '@univerjs/sheets';
 import { RemoveColConfirmCommand } from '@univerjs/sheets-ui';
 import { columnAddress, workbookCellEdits } from './cell-edits.mjs';
 
@@ -22,6 +22,7 @@ export function bindTemplateEditing(api, workbook, port) {
     }
   }
   api.addEvent(api.Event.BeforeCommandExecute, event => {
+    if (event.id === DeltaColumnWidthCommand.id || event.id === SetColWidthCommand.id) return;
     if ([RemoveColConfirmCommand.id, RemoveColCommand.id, RemoveColByRangeCommand.id].includes(event.id)) {
       event.cancel = true;
       const sheet = workbook.getActiveSheet();
@@ -51,6 +52,17 @@ export function bindTemplateEditing(api, workbook, port) {
   });
   api.addEvent(api.Event.CommandExecuted, event => {
     if (event.id === SetRangeValuesMutation.id) queueMicrotask(syncChangedCells);
+    if (event.id === SetWorksheetColWidthMutation.id) {
+      const sheet = workbook.getSheetBySheetId(event.params?.subUnitId);
+      if (!sheet) return;
+      const widths = {};
+      for (const range of event.params.ranges) {
+        for (let column = range.startColumn; column <= range.endColumn; column++) {
+          widths[column + 1] = sheet.getColumnWidth(column);
+        }
+      }
+      port.postMessage({ kind: 'template-widths', sheet: sheet.getSheetName(), widths });
+    }
   });
   return async () => {
     await workbook.endEditingAsync(true);

@@ -17,6 +17,7 @@ export type TemplateDraft = {
   repeats?: Record<string, Record<string, {key:string; value:string}>>;
   filterFields?: string[];
   detailBands?: Record<string,{start:number;end:number}>;
+  columnWidths?: Record<string, Record<number, number>>;
   columnLayouts?: Record<string,ColumnLayout>;
   conditions?: Record<string,import('../utils/reportConditions').FormatRule[]>;
 };

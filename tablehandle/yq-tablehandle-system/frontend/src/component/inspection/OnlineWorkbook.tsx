@@ -12,6 +12,7 @@ type TemplateEditing = {
   activeSheet: string;
   handle: Ref<TemplateEditorHandle>;
   onEdits: (edits: WorkbookCellEdit[]) => void;
+  onWidths: (sheet: string, widths: Record<number, number>) => void;
   onDeleteColumn: (sheet: string, column: string) => void;
 };
 type Props = { url?: string; file?: Blob; snapshot?: object; name: string; readonly?: boolean;readonlyTitle?:string;runId?:string;
@@ -72,6 +73,7 @@ export default function OnlineWorkbook({ url, file, snapshot, name, readonly = f
           template.current?.onEdits(data.edits);
           setNotice('');
         }
+        if (data.kind === 'template-widths') template.current?.onWidths(data.sheet, data.widths);
         if (data.kind === 'template-flushed') pendingFlush.current?.(data.error);
         if (data.kind === 'delete-template-column') template.current?.onDeleteColumn(data.sheet, data.column);
         if (data.kind === 'cell-edits' && saveCellEdits.current) {

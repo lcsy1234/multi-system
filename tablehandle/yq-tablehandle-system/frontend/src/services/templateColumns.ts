@@ -24,6 +24,16 @@ export async function deleteBlankColumn(request: JsonRequest, draft: TemplateDra
     bindings: shiftAddresses(draft.bindings),
     repeats: shiftAddresses(draft.repeats),
   };
+  const widths = draft.columnWidths?.[sheetName];
+  if (widths) {
+    next.columnWidths = {
+      ...draft.columnWidths,
+      [sheetName]: Object.fromEntries(Object.entries(widths).flatMap(([key, width]) => {
+        const position = Number(key);
+        return position === column ? [] : [[position > column ? position - 1 : position, width]];
+      })),
+    };
+  }
   const layout = draft.columnLayouts?.[sheetName];
   if (layout) {
     if (coords(layout.start).col <= column && column <= coords(layout.end).col) {
