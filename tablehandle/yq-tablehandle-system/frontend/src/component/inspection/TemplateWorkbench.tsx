@@ -593,10 +593,7 @@ export default function TemplateWorkbench({ online = false, section, onSection }
                   .map(([address,labels]) => [address,labels.join(' / ')]))}
                 onAccept={accepted => {setDraft({...draft,bindings:{...draft.bindings,[view.name]:{...accepted,...draft.bindings?.[view.name]}}}); setDirty(true);}} />}
               <h3>{view.name} · 已绑定 {bindings.length} 个单元格</h3>
-              {layouts?.[view.name] ? <p>选区内按已确认的动态列规则填报；修改行与字段的对应关系请点「配置动态列」。</p> : !bindings.length ? <p>当前工作表还没有已确认的绑定。点击草稿单元格，选择来源字段后点「确认字段绑定」。</p> : !matrix && <>
-                <p>{!selection ? "等待后端返回巡检记录。" :
-                  `${selection.meta.name} · ${detailRows.get(view.name) ? `命中 ${selection.count} 条，按对应字段逐行填入。` : selection.row ? `任务 ${selection.row.code}` : selection.count ? `命中 ${selection.count} 条，请用筛选条件缩小范围到一条再预览取值。` : "未找到记录，请核对。"}`}</p>
-              </>}
+              {layouts?.[view.name] ? <p>选区内按已确认的动态列规则填报；修改行与字段的对应关系请点「配置动态列」。</p> : !bindings.length && <p>当前工作表还没有已确认的绑定。点击草稿单元格，选择来源字段后点「确认字段绑定」。</p>}
             </section>}
             {online && previewMode === 'draft' ? (previewFile ? <OnlineWorkbook key={draft.id} file={previewFile} name={draft.name}
               templateEditing={{ activeSheet: view.name, handle: templateEditor, onEdits: applyTemplateEdits, onWidths: applyTemplateWidths, onDeleteColumn: confirmColumnDeletion }} /> : <p role="status">{previewError || '正在准备模板预览…'}</p>) : <div className={`template-preview${compare ? " comparing" : showData ? ` ${styles.withSamples}` : ""}`}>
