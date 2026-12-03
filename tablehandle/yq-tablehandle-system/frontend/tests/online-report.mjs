@@ -37,7 +37,7 @@ for (const [name, slot, key, row, column, merges] of examples) {
       const upload=online.getByLabel('导入 XLSX 原件');
       await page.waitForFunction(()=>document.querySelector('main input[type=file][accept=".xlsx"]:enabled')!==null);
       await upload.setInputFiles(join(process.env.INSPECTION_SAMPLE_DIR,name));
-      try {await page.frameLocator('iframe[title="模板原件"]').locator('canvas').first().waitFor();}
+      try {await page.frameLocator('iframe[title="在线模板编辑器"]').locator('canvas').first().waitFor();}
       catch(error){throw new Error(`${error.message}; 状态：${await page.getByRole('status').allTextContents()}; 模板：${await page.locator('summary').allTextContents()}`);}
       await page.getByRole('button',{name:'绑定变量',exact:true}).click();
       if(name.includes('变量模板')) {

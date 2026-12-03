@@ -4,13 +4,14 @@ import { FETCH_URLS } from '../../config.url.tablehandle';
 import ArchiveTable from './ArchiveTable';
 import {persistTemplate,loadTemplate} from '../../services/reportLedger';
 import { generateColumnWorkbook } from '../../services/columnReport';
+import { deleteBlankColumn } from '../../services/templateColumns';
 import { recommendationLabels } from "../../hooks/useBindingRecommendations";
 import { displayValue, executionField, reportRecordLimit, sourceDay, type SourceMeta } from "../../services/inspectionStore";
 import { fillDynamicRows } from "../../utils/dynamicReport";
 import { detailRowNumber, fillDetailRows } from '../../utils/inspectionDetailRows';
 import { inspectionMatrix, matrixSlot, fillInspectionMatrix } from '../../utils/inspectionMatrix';
 import styles from "./TemplateWorkbench.module.less";
-import { Button, Select, Table } from "antd";
+import { Button, Input, Modal, Select, Table } from "antd";
 import { bindingTargets, coords, colName, exportWorkbook, openSheets, templateFieldName, type SheetView } from "../../utils/templateSheet";
 import {
   listDrafts,
@@ -30,7 +31,7 @@ import InspectionSource from "./InspectionSource";
 import MappingSuggestions from './MappingSuggestions';
 import DetailBandSettings from './DetailBandSettings';
 import {recordPrefix} from '../../utils/recordPrefix';
-import OnlineWorkbook from './OnlineWorkbook';
+import OnlineWorkbook, { type TemplateEditorHandle, type WorkbookCellEdit } from './OnlineWorkbook';
 import ConditionPanel, {type ConditionSample} from './ConditionPanel';
 import FieldSamples from './FieldSamples';
 import {expandConditions} from '../../utils/reportConditions';
@@ -56,8 +57,14 @@ export default function TemplateWorkbench({ online = false, section, onSection }
   const showBindings = previewMode === "bindings";
   const [showData,setShowData]=useState(false);
   const canPreviewData = showBindings || previewMode === 'conditions';
-  function switchMode(mode: typeof previewMode) {
+  async function switchMode(mode: typeof previewMode) {
     if (!leaveCell()) return;
+    try {
+      await templateEditor.current?.flush();
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : "无法同步模板，请重试。");
+      return;
+    }
     setShowData(false);
     setPreviewMode(mode);
   }
@@ -66,6 +73,10 @@ export default function TemplateWorkbench({ online = false, section, onSection }
   const [reportIndex, setReportIndex] = useState(0);
   const [library, setLibrary] = useState<{ id: string; name: string }[]>([]);
   const [draft, setDraft] = useState<TemplateDraft>();
+  const activeDraft = useRef(draft);
+  activeDraft.current = draft;
+  const inlineDraft = useRef<TemplateDraft>();
+  const templateEditor = useRef<TemplateEditorHandle>(null);
   const [generating, setGenerating] = useState(false);
   const [take,setTake]=useState<number|null>(reportRecordLimit);
   const [configuringColumns,setConfiguringColumns]=useState(false);
@@ -80,6 +91,7 @@ export default function TemplateWorkbench({ online = false, section, onSection }
   const [previewFile,setPreviewFile]=useState<Blob>();
   const [previewError,setPreviewError]=useState('');
   useEffect(()=>{
+    if (draft && draft === inlineDraft.current && online && previewMode === 'draft' && previewFile) return;
     let active=true;
     setPreviewError('');setPreviewFile(undefined);
     if(online && draft && previewMode==='draft') {
@@ -93,6 +105,8 @@ export default function TemplateWorkbench({ online = false, section, onSection }
     [dirty, setDirty] = useState(false);
   const [edit, setEdit] = useState<{ address: string; text: string }>(),
     [notice, setNotice] = useState("");
+  const [columnToDelete, setColumnToDelete] = useState<{ sheet: string; column: string }>();
+  const [columnError, setColumnError] = useState("");
   async function display(next: TemplateDraft) {
     const parsed = await openSheets(next.original);
     setSheets(parsed);
@@ -135,6 +149,52 @@ export default function TemplateWorkbench({ online = false, section, onSection }
     return true;
   }
   const view = sheets[index];
+  function applyTemplateEdits(edits: WorkbookCellEdit[]) {
+    const current = activeDraft.current;
+    if (!draft || current?.id !== draft.id) return;
+    const nextEdits = { ...current.edits };
+    const editedSheets = new Set<string>();
+    for (const { sheet, address, value } of edits) {
+      if (!editedSheets.has(sheet)) {
+        nextEdits[sheet] = { ...nextEdits[sheet] };
+        editedSheets.add(sheet);
+      }
+      const text = value === null ? '' : String(value);
+      const original = sheets.find(view => view.name === sheet)?.rows[coords(address).row - 1]?.cells.find(cell => cell.address === address);
+      if ((original?.text ?? '') === text) delete nextEdits[sheet][address];
+      else nextEdits[sheet][address] = text;
+    }
+    const next = { ...current, edits: nextEdits };
+    activeDraft.current = next;
+    inlineDraft.current = next;
+    setDraft(next);
+    setDirty(true);
+  }
+  function confirmColumnDeletion(sheet: string, column: string) {
+    setColumnError("");
+    setColumnToDelete({ sheet, column });
+  }
+  async function deleteColumn() {
+    if (!draft || !columnToDelete) return;
+    const sheetIndex = sheets.findIndex(sheet => sheet.name === columnToDelete.sheet);
+    const sheet = sheets[sheetIndex];
+    if (!sheet) return;
+    setBusy(true);
+    setColumnError("");
+    try {
+      await templateEditor.current?.flush();
+      const next = await deleteBlankColumn(request, activeDraft.current ?? draft, sheet, columnToDelete.column);
+      await display(next);
+      setIndex(sheetIndex);
+      setDirty(true);
+      setColumnToDelete(undefined);
+      setNotice(`已删除 ${sheet.name} 的 ${columnToDelete.column.trim().toUpperCase()} 列，请保存模板。`);
+    } catch (error) {
+      setColumnError(error instanceof Error ? error.message : "删除失败，请重试。");
+    } finally {
+      setBusy(false);
+    }
+  }
   useEffect(()=>setConditionRange('A1'),[view?.name,draft?.id]);
   const layouts=online ? sessionLayouts ?? draft?.columnLayouts : undefined;
   const matrices = useMemo(() => new Map(sheets.map(sheet => [sheet.name, layouts?.[sheet.name] ? undefined : inspectionMatrix(sheet, draft?.edits[sheet.name])])), [sheets, draft?.edits,layouts]);
@@ -500,6 +560,7 @@ export default function TemplateWorkbench({ online = false, section, onSection }
             <Button htmlType="button" aria-expanded={showBindings} onClick={() => switchMode(showBindings ? "draft" : "bindings")}>
               {showBindings ? "收起绑定变量" : "绑定变量"}
             </Button>
+            {online && <Button onClick={() => { if (leaveCell()) confirmColumnDeletion(view.name, ""); }}>删除空白列</Button>}
             <Button aria-expanded={previewMode==='conditions'} onClick={()=>switchMode(previewMode==='conditions'?'draft':'conditions')}>条件格式</Button>
             {canPreviewData && <Button className={styles.dataToggle} aria-expanded={showData} onClick={()=>setShowData(open=>!open)}>数据预览</Button>}
             </div>
@@ -523,7 +584,8 @@ export default function TemplateWorkbench({ online = false, section, onSection }
                   `${selection.meta.name} · ${detailRows.get(view.name) ? `命中 ${selection.count} 条，按对应字段逐行填入。` : selection.row ? `任务 ${selection.row.code}` : selection.count ? `命中 ${selection.count} 条，请用筛选条件缩小范围到一条再预览取值。` : "未找到记录，请核对。"}`}</p>
               </>}
             </section>}
-            {online && previewMode === 'draft' ? (previewFile ? <OnlineWorkbook key={draft.id} file={previewFile} name={draft.name} readonly /> : <p role="status">{previewError || '正在准备模板预览…'}</p>) : <div className={`template-preview${compare ? " comparing" : showData ? ` ${styles.withSamples}` : ""}`}>
+            {online && previewMode === 'draft' ? (previewFile ? <OnlineWorkbook key={draft.id} file={previewFile} name={draft.name}
+              templateEditing={{ activeSheet: view.name, handle: templateEditor, onEdits: applyTemplateEdits, onDeleteColumn: confirmColumnDeletion }} /> : <p role="status">{previewError || '正在准备模板预览…'}</p>) : <div className={`template-preview${compare ? " comparing" : showData ? ` ${styles.withSamples}` : ""}`}>
               <Sheet
                 view={{...view,conditions:draft.conditions?.[view.name]}}
                 label="模板草稿"
@@ -636,18 +698,39 @@ export default function TemplateWorkbench({ online = false, section, onSection }
           </details>
         )}
         {view && draft && <Button
-              disabled={!!edit || !dirty}
+              disabled={!!edit || (!dirty && !(online && previewMode === 'draft' && previewFile))}
               onClick={() =>
                 void run(async () => {
-                  setDraft(await storeDraft({ ...draft, updated: Date.now() }));
-                  setDirty(false);
-                  setNotice(online?'已保存到模板台账':'已保存到本浏览器');
+                  await templateEditor.current?.flush();
+                  const latest = activeDraft.current ?? draft;
+                  if (!dirty && latest === draft) { setNotice('没有待保存的模板修改。'); return; }
+                  const saved = await storeDraft({ ...latest, updated: Date.now() });
+                  const current=activeDraft.current;
+                  if (current?.id === latest.id && current !== latest) {
+                    const next = { ...saved, edits: current.edits };
+                    inlineDraft.current = next;
+                    setDraft(next);
+                    setNotice('已保存，表格还有后续改动。');
+                  } else {
+                    if (online && previewMode === 'draft') inlineDraft.current = saved;
+                    setDraft(saved);
+                    setDirty(false);
+                    setNotice(online?'已保存到模板台账':'已保存到本浏览器');
+                  }
                 })
               }
             >
               保存模板
             </Button>}
       </fieldset>
+      {online && draft && view && <Modal title="删除空白列" visible={columnToDelete !== undefined}
+        okText="删除此列" okButtonProps={{"aria-label": "删除此列", disabled: busy || !columnToDelete?.column.trim()}}
+        onCancel={() => { if (!busy) setColumnToDelete(undefined); }} onOk={() => void deleteColumn()}>
+        <p>工作表 {columnToDelete?.sheet}。右侧列会左移。{draft.version ? '删列后可将结果保存为新模板。' : '删列后请保存当前模板。'}</p>
+        <label>列字母 <Input maxLength={3} placeholder="例如 B" value={columnToDelete?.column ?? ""} disabled={busy}
+          onChange={event => { if (columnToDelete) setColumnToDelete({...columnToDelete, column: event.target.value}); }} /></label>
+        {columnError && <p role="alert">{columnError}</p>}
+      </Modal>}
       <p role="status">{busy ? "正在读取或保存模板…" : notice}</p>
       </section>
       <fieldset hidden={online && section !== '巡检数据源'} className="desk-panel" disabled={busy || generating}><InspectionSource take={take} onTake={online && (detailMode || matrixMode || dynamic) ? setTake : undefined} detailMode={detailMode} matrixMode={matrixMode} onSource={setSourceMeta} onSelection={setSelection} previewBindings={previewBindings} filterFields={filterFields} templateId={draft?.id}

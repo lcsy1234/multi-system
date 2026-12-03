@@ -29,6 +29,7 @@ func Bind(server *ghttp.Server, dir string) {
 	r := server.Group("/api")
 	inspectionSource := bindInspections(r)
 	bindColumnReports(r, dir, inspectionSource)
+	r.POST("/template-columns/delete-blank", deleteBlankTemplateColumn)
 	bindAdmin(r, conversionController{}, scriptController{})
 	r.POST("/inspection-chat", jsonHandler(256<<10, "对话内容过长或格式无效", inspectionChat))
 	r.POST("/inspection-formula", jsonHandler(128<<10, "公式推荐请求无效或过大", inspectionFormula))

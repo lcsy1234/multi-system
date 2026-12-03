@@ -1,4 +1,4 @@
-function columnAddress(index) {
+export function columnAddress(index) {
   let remaining = Number(index) + 1;
   let address = '';
   while (remaining > 0) {

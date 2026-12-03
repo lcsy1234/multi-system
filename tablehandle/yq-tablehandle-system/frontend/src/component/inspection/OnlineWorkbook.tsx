@@ -1,4 +1,4 @@
-import { useContext, useEffect, useRef, useState } from 'react';
+import { useContext, useEffect, useImperativeHandle, useRef, useState, type Ref } from 'react';
 import { Button, Space } from 'antd';
 import { downloadFile } from '../../utils/download';
 import {RequestContext} from '../../service';
@@ -7,10 +7,17 @@ import styles from './OnlineWorkbook.module.less';
 
 const editor = new URL('../../../workbook-engine/dist/editor.htm', import.meta.url).href;
 export type WorkbookCellEdit = { sheet: string; address: string; value: string | number | boolean | null };
+export type TemplateEditorHandle = { flush: () => Promise<void> };
+type TemplateEditing = {
+  activeSheet: string;
+  handle: Ref<TemplateEditorHandle>;
+  onEdits: (edits: WorkbookCellEdit[]) => void;
+  onDeleteColumn: (sheet: string, column: string) => void;
+};
 type Props = { url?: string; file?: Blob; snapshot?: object; name: string; readonly?: boolean;readonlyTitle?:string;runId?:string;
-  onCellEdits?: (edits: WorkbookCellEdit[]) => Promise<void> };
+  onCellEdits?: (edits: WorkbookCellEdit[]) => Promise<void>; templateEditing?: TemplateEditing };
 
-export default function OnlineWorkbook({ url, file, snapshot, name, readonly = false,readonlyTitle,runId,onCellEdits }: Props) {
+export default function OnlineWorkbook({ url, file, snapshot, name, readonly = false,readonlyTitle,runId,onCellEdits,templateEditing }: Props) {
   const request=useContext(RequestContext);
   const frame = useRef<HTMLIFrameElement>(null);
   const channel = useRef<MessagePort>();
@@ -19,17 +26,54 @@ export default function OnlineWorkbook({ url, file, snapshot, name, readonly = f
   const [saving, setSaving] = useState(false);
   const saveCellEdits = useRef(onCellEdits);
   saveCellEdits.current = onCellEdits;
+  const template = useRef(templateEditing);
+  template.current = templateEditing;
+  const pendingFlush = useRef<(error?: string) => void>();
   const [notice, setNotice] = useState('正在还原工作簿…');
-  useEffect(() => () => { channel.current?.close(); channel.current = undefined; }, []);
+  useEffect(() => () => {
+    pendingFlush.current?.('模板编辑器已关闭。');
+    channel.current?.close();
+    channel.current = undefined;
+  }, []);
+  useEffect(() => {
+    if (ready && templateEditing?.activeSheet) channel.current?.postMessage({ kind: 'select-sheet', name: templateEditing.activeSheet });
+  }, [ready, templateEditing?.activeSheet]);
+  useImperativeHandle(templateEditing?.handle, () => ({
+    flush: () => new Promise<void>((resolve, reject) => {
+      if (!ready || !channel.current) { resolve(); return; }
+      if (pendingFlush.current) { reject(Error('模板正在同步，请稍后重试。')); return; }
+      const timer = window.setTimeout(() => pendingFlush.current?.('模板同步超时，请重试。'), 5000);
+      pendingFlush.current = error => {
+        window.clearTimeout(timer);
+        pendingFlush.current = undefined;
+        if (error) reject(Error(error)); else resolve();
+      };
+      channel.current.postMessage('flush-template');
+    }),
+  }), [ready]);
   async function connect() {
+    setReady(false);
     channel.current?.close();
     const { port1, port2 } = new MessageChannel(); channel.current = port1;
     try {
       const bytes = file ? await file.arrayBuffer() : url ? await (await fetch(url)).arrayBuffer() : undefined;
       if (channel.current !== port1) return;
       port1.onmessage = async ({ data }) => {
-        if (data.kind === 'ready') { setReady(true); setNotice(''); }
+        if (data.kind === 'ready') {
+          if (template.current && !data.templateEditable) {
+            setNotice('模板编辑器没有加载到可编辑版本，请重新打开该模板。');
+            return;
+          }
+          setReady(true);
+          setNotice('');
+        }
         if (data.kind === 'error') {setExporting(false);setSaving(false);setNotice(data.message);}
+        if (data.kind === 'template-edits') {
+          template.current?.onEdits(data.edits);
+          setNotice('');
+        }
+        if (data.kind === 'template-flushed') pendingFlush.current?.(data.error);
+        if (data.kind === 'delete-template-column') template.current?.onDeleteColumn(data.sheet, data.column);
         if (data.kind === 'cell-edits' && saveCellEdits.current) {
           try {
             if (!data.edits.length) { setNotice('没有待保存的改值。'); return; }
@@ -54,15 +98,18 @@ export default function OnlineWorkbook({ url, file, snapshot, name, readonly = f
           catch(error) { setNotice(`保存失败，请重试：${String(error)}`); }
         }
       };
-      frame.current?.contentWindow?.postMessage({ kind: 'open-sheet', bytes, snapshot, name, readonly, cellEditsOnly: !!onCellEdits }, new URL(editor).origin, [port2, ...(bytes ? [bytes] : [])]);
+      frame.current?.contentWindow?.postMessage({ kind: 'open-sheet', bytes, snapshot, name, readonly, cellEditsOnly: !!onCellEdits,
+        templateEditing: !!template.current, activeSheet: template.current?.activeSheet }, new URL(editor).origin, [port2, ...(bytes ? [bytes] : [])]);
     } catch { setNotice('读取工作簿失败，请重新打开。'); }
   }
-  return <section aria-label={readonly ? '在线模板预览' : '在线报表编辑器'}>
-    {!readonly && <Space><Button disabled={!ready} loading={saving} onClick={() => {
+  return <section aria-label={templateEditing ? '在线模板编辑器' : readonly ? '在线模板预览' : '在线报表编辑器'}>
+    {!readonly && !templateEditing && <Space><Button disabled={!ready} loading={saving} onClick={() => {
       if (onCellEdits) setSaving(true);
       channel.current?.postMessage('save');
     }}>保存在线报表</Button>
       {!onCellEdits && <Button disabled={!ready} loading={exporting} onClick={()=>{setExporting(true);channel.current?.postMessage('export');}}>导出 Excel</Button>}</Space>}
-    <p role="status">{notice}</p><iframe ref={frame} title={readonly ? readonlyTitle ?? '模板原件' : '在线报表'} src={editor} className={styles.frame} onLoad={connect} />
+    {templateEditing && ready && <p>模板可编辑。单元格改动请点「保存模板」。</p>}
+    {readonly && <p>当前表格供查看。{readonlyTitle === '自动报表预览' && '如需修改，请从结果详情进入「在线核对」。'}</p>}
+    <p role="status">{notice}</p><iframe ref={frame} title={templateEditing ? '在线模板编辑器' : readonly ? readonlyTitle ?? '模板原件' : '在线报表'} src={templateEditing ? editor + '?mode=template-edit' : editor} className={styles.frame} onLoad={connect} />
   </section>;
 }
