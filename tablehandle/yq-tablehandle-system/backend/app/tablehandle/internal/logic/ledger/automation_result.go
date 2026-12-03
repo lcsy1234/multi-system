@@ -41,14 +41,15 @@ type AutomationResult struct {
 }
 
 type AutomationResultsQuery struct {
-	Factory string
-	Line    string
-	Product string
-	Rule    string
-	DayFrom time.Time
-	State   string
-	Page    int
-	Size    int
+	Factory      string
+	Line         string
+	Product      string
+	Rule         string
+	DayFrom      time.Time
+	GeneratedDay time.Time
+	State        string
+	Page         int
+	Size         int
 }
 
 type AutomationResultsPage struct {
@@ -132,6 +133,10 @@ func (s Store) ListAutomationResults(ctx context.Context, factories []string, qu
 	if !query.DayFrom.IsZero() {
 		args = append(args, query.DayFrom.UTC(), query.DayFrom.AddDate(0, 0, 1).UTC())
 		where += fmt.Sprintf(" AND j.scheduled_at >= $%d AND j.scheduled_at < $%d", len(args)-1, len(args))
+	}
+	if day := query.GeneratedDay; !day.IsZero() {
+		args = append(args, day.UTC().Format(time.DateTime), day.AddDate(0, 0, 1).UTC().Format(time.DateTime))
+		where += fmt.Sprintf(" AND i.created_at >= $%d AND i.created_at < $%d", len(args)-1, len(args))
 	}
 	tx, err := s.DB.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
 	if err != nil {

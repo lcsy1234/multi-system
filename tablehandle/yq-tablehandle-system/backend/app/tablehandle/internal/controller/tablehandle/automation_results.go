@@ -40,6 +40,12 @@ func bindAutomationResults(group *ghttp.RouterGroup, store ledger.Store, access 
 				return nil, apiError{400, "日期应为 YYYY-MM-DD"}
 			}
 		}
+		if date := params.Get("generatedDate"); date != "" {
+			query.GeneratedDay, err = time.ParseInLocation(time.DateOnly, date, time.FixedZone("CST", 8*60*60))
+			if err != nil {
+				return nil, apiError{400, "生成日期应为 YYYY-MM-DD"}
+			}
+		}
 		return store.ListAutomationResults(req.Context(), principal.Factories, query)
 	}))
 	const result = "/automation/results/:id/:group"

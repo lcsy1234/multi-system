@@ -1,7 +1,7 @@
 import { rowNumberColumn } from './rowNumberColumn';
 import { savedTemplateNames } from '../../utils/reportTemplateNames';
 import { useContext, useEffect, useState } from 'react';
-import { Button, Checkbox, DatePicker, Drawer, Input, Modal, Select, Space, Table } from 'antd';
+import { Button, Checkbox, DatePicker, Drawer, Input, Modal, Select, Space, Table, Tag } from 'antd';
 import type { Moment } from 'moment';
 import { RequestContext } from '../../service';
 import { FETCH_URLS } from '../../config.url.tablehandle';
@@ -11,6 +11,7 @@ import TemplateDetails, { FilterStatus, SplitTags } from './TemplateDetails';
 import OnlineWorkbook from './OnlineWorkbook';
 import styles from './ArchiveTable.module.less';
 
+const filterColors = ['blue', 'purple', 'cyan', 'magenta', 'geekblue', 'lime'];
 const stamp = (value?: string) => (value ? new Date(value).toLocaleString('zh-CN', { hour12: false }) : '历史未知');
 type Props = {
   runs?: boolean;
@@ -198,7 +199,7 @@ export default function ArchiveTable({ runs = false, active, onOpen, onCreate, o
         loading={loading}
         dataSource={result?.items ?? []}
         tableLayout={runs ? undefined : 'fixed'}
-        scroll={{ x: runs ? 1250 : 1020 }}
+        scroll={{ x: runs ? 1250 : 1270 }}
         locale={{ emptyText: '没有符合条件的记录' }}
         pagination={{
           current: page,
@@ -248,6 +249,19 @@ export default function ArchiveTable({ runs = false, active, onOpen, onCreate, o
                   title: '固定筛选状态',
                   width: 112,
                   render: (_: unknown, row: ArchiveRow) => <FilterStatus row={row} />,
+                },
+                {
+                  title: '固定筛选项',
+                  width: 250,
+                  render: (_: unknown, row: ArchiveRow) => row.summary ? (
+                    <div className={styles.tags}>
+                      {row.summary.split('；').filter(Boolean).map((condition, index) => (
+                        <Tag key={index} color={condition.endsWith('：填报时选择') ? 'gold' : filterColors[index % filterColors.length]}>
+                          {condition}
+                        </Tag>
+                      ))}
+                    </div>
+                  ) : '—',
                 },
                 { title: '自动拆表项', width: 180, render: (_: unknown, row: ArchiveRow) => <SplitTags row={row} /> },
                 { title: '创建人', dataIndex: 'creator', width: 100, ellipsis: true },

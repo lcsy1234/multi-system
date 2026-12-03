@@ -88,7 +88,8 @@ func splitFactoryReports(factoryField string, fields, factories []string, skuFie
 		result.Coverage[factory] = FactoryCoverage{}
 	}
 	groups := make(map[string]int)
-	if discover {
+	// Named factory templates mirror manual grouping: a line and position must occur together in a source row.
+	if discover && !seenFields["factory_name"] {
 		values := make([][]string, len(fields))
 		counts := make([]string, len(fields))
 		total := big.NewInt(1)

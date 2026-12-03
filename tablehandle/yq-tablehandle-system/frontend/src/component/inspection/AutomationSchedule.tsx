@@ -8,6 +8,7 @@ import type { SourceMeta } from '../../services/inspectionStore';
 import { openSheets } from '../../utils/templateSheet';
 import { automationSheets, type RuleSheet } from '../../utils/automationSheets';
 import AutomationResults from './AutomationResults';
+import { resultFactoryCatalog } from './resultFactoryCatalog';
 import { DiscoverySummary, type Discovery } from './DiscoverySummary';
 import AutomationJobs from './AutomationJobs';
 
@@ -100,8 +101,8 @@ export default function AutomationSchedule({ resultsOnly = false }: {resultsOnly
       <p>{actor.name} · 授权工厂 {actor.factories.join('、')}</p>
       {actor.manage && !resultsOnly ? <Tabs items={[{ key: 'schedule', label: '计划配置', children: <>
         {source && <p aria-label="固定巡检数据源">数据源 <code>{source.id}</code>，由系统统一接入。</p>}
-        <Form layout="vertical"><Form.Item label="选择已保存模板">
-          <Select aria-label="选择已保存模板" showSearch onSearch={setTemplateSearch} optionFilterProp="label" disabled={busy} onChange={(id: string) => void chooseTemplate(id)}
+        <Form layout="vertical"><Form.Item required label="选择已保存模板">
+          <Select aria-required="true" aria-label="选择已保存模板" showSearch onSearch={setTemplateSearch} optionFilterProp="label" disabled={busy} onChange={(id: string) => void chooseTemplate(id)}
             options={templates.filter(row=>!row.classification||row.filterStatus==='fixed').map(row => ({ value: row.id, label: `${row.name}${row.classification ? `（${row.classification.value}）` : ''} · V${row.version}` }))} />
         </Form.Item></Form>
         {template && source && <PlanForm key={template.id} actor={actor} draft={template} fields={source.fields} sheets={sheets} initial={schedule} />}
@@ -120,7 +121,7 @@ function PlanForm({ actor, draft, fields, sheets, initial }: {
   const [timeField, setTimeField] = useState(initial?.rules.timeField ?? 'first_exec_time');
   const [dailyTime, setDailyTime] = useState(initial?.dailyTime ?? '08:00');
   const [windowHours, setWindowHours] = useState<number | null>(initial?.windowHours ?? 24);
-  const [factories, setFactories] = useState(initial?.rules.factories ?? actor.factories);
+  const [factories, setFactories] = useState(initial?.rules.factories ?? []);
   const [splitFields, setSplitFields] = useState(initial?.rules.splitFields.filter(key => key !== factoryField) ?? []);
   const [preview, setPreview] = useState<Preview>();
   const [busy, setBusy] = useState(false);
@@ -131,14 +132,15 @@ function PlanForm({ actor, draft, fields, sheets, initial }: {
   });
   if (draft.classification) filters.push(...(draft.classification.conditions ?? [draft.classification]).map(({key,value})=>({key,value})));
   const path = `${base}/schedules/${encodeURIComponent(draft.id)}`;
-  const ready = Boolean(draft.version && sheets.length && dailyTime && windowHours && factories.length && timeField);
+  const coveredFactories = factories.length ? factories : actor.factories;
+  const ready = Boolean(draft.version && sheets.length && dailyTime && windowHours && coveredFactories.length && timeField);
   const requestKey = useRef('');
   const [manualJob,setManualJob] = useState('');
   async function act(action: 'trigger' | 'preview'  | 'publish' | 'disable') {
     setBusy(true);
     setError('');
     try {
-      const rules = { timeField, factories, splitFields: draft.splitFields?.length ? draft.splitFields : [factoryField, ...splitFields], sheets, filters };
+      const rules = { timeField, factories: coveredFactories, splitFields: draft.splitFields?.length ? draft.splitFields : [factoryField, ...splitFields], sheets, filters };
       const input = { templateCode: draft.id, templateVersion: draft.version, scheduleVersion: schedule?.scheduleVersion ?? 0,
         dailyTime, windowHours, enabled: action !== 'disable', rules };
       if (action === 'trigger') {
@@ -161,17 +163,17 @@ function PlanForm({ actor, draft, fields, sheets, initial }: {
     {!sheets.length && <Alert type="warning" showIcon message="请先在模板校对中配置并保存动态列或纵向明细区。" />}
     {error && <Alert type="error" showIcon message={error} />}
     <Form layout="vertical">
-      <Form.Item label="取数时间字段"><Select aria-label="取数时间字段" value={timeField} onChange={value => { setTimeField(value); setPreview(undefined); }}
+      <Form.Item required label="取数时间字段"><Select aria-required="true" aria-label="取数时间字段" value={timeField} onChange={value => { setTimeField(value); setPreview(undefined); }}
         options={fields.filter(field => field.key !== 'stat_date' && (field.key.endsWith('_time') || field.key.endsWith('_at')))
           .map(field => ({ value: field.key, label: field.label }))} /></Form.Item>
       <Space wrap>
-        <Form.Item label="每天触发时刻（北京时间）"><Input aria-label="每天触发时刻" type="time" step={60}
+        <Form.Item required label="每天触发时刻（北京时间）"><Input aria-required="true" aria-label="每天触发时刻" type="time" step={60}
           value={dailyTime} onChange={event => { setDailyTime(event.target.value); setPreview(undefined); }} /></Form.Item>
-        <Form.Item label="取触发前小时数"><InputNumber aria-label="取触发前小时数" min={1} precision={0} value={windowHours}
+        <Form.Item required label="取触发前小时数"><InputNumber aria-required="true" aria-label="取触发前小时数" min={1} precision={0} value={windowHours}
           onChange={value => { setWindowHours(value); setPreview(undefined); }} /></Form.Item>
       </Space>
-      <Form.Item label="覆盖工厂"><Select aria-label="覆盖工厂" mode="multiple" value={factories}
-        options={actor.factories.map(value => ({ value, label: value }))} onChange={values => { setFactories(values); setPreview(undefined); }} /></Form.Item>
+      <Form.Item label="覆盖工厂"><Select allowClear showSearch optionFilterProp="label" placeholder="全部工厂" aria-label="覆盖工厂" mode="multiple" value={factories}
+        options={actor.factories.map(value => ({ value, label: resultFactoryCatalog[value] ? `${resultFactoryCatalog[value].name}（${value}）` : value }))} onChange={values => { setFactories(values); setPreview(undefined); }} /></Form.Item>
       {draft.splitFields?.length ? <p>拆表字段：{draft.splitFields.map(key=>draft.fieldLabels?.[key] ?? key).join(' / ')}</p> : <Form.Item label="附加拆表字段" extra="每张结果表固定属于一家工厂。可加选品项、产线等字段。">
         <Select aria-label="附加拆表字段" mode="multiple" showSearch optionFilterProp="label" value={splitFields}
           options={fields.filter(field => field.key !== factoryField && field.key !== 'sku_names')

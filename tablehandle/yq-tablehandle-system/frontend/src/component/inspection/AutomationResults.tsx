@@ -44,7 +44,7 @@ const classifiedTitle = (row: Result) =>
 type ResultPage = { items: Result[]; total: number };
 type SourcePage = { fields: string[]; rows: Record<string, string>[]; total: number };
 type SourceRow = { index: number; values: Record<string, string> };
-type Search = { line?: string; product?: string; rule?: string; date?: string };
+type Search = { line?: string; product?: string; rule?: string; date?: string; generatedDate?: string };
 
 const resultPath = (result: Result) => `${base}/${encodeURIComponent(result.jobId)}/${encodeURIComponent(result.groupKey)}`;
 
@@ -56,7 +56,10 @@ export default function AutomationResults({ factories }: { factories: string[] }
   }));
   const [factory, setFactory] = useState<string>();
   const [state, setState] = useState<string>();
-  const [search, setSearch] = useState<Search>({});
+  const [initialSearch] = useState<Search>(() => ({
+    generatedDate: new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Shanghai' }).format(new Date()),
+  }));
+  const [search, setSearch] = useState<Search>(initialSearch);
   const [page, setPage] = useState(1);
   const [revision, refresh] = useState(0);
   const [result, setResult] = useState<ResultPage>({ items: [], total: 0 });
@@ -89,7 +92,7 @@ export default function AutomationResults({ factories }: { factories: string[] }
   return <section className={styles.results} aria-label="自动报表结果">
     <header className={styles.heading}><h3>自动报表结果</h3><span>共 {result.total} 条</span></header>
     {error && <Alert type="error" showIcon message={error} />}
-    <Form form={form} className={styles.filters} layout="vertical" onFinish={values => { setSearch(values as Search); setPage(1); }}>
+    <Form form={form} initialValues={initialSearch} className={styles.filters} layout="vertical" onFinish={values => { setSearch(values as Search); setPage(1); }}>
       <Form.Item label="工厂"><Select aria-label="结果工厂" showSearch optionFilterProp="label" allowClear placeholder="全部工厂" value={factory}
         options={factoryOptions} onChange={value => {
           form.setFieldsValue({line: undefined});
@@ -105,6 +108,7 @@ export default function AutomationResults({ factories }: { factories: string[] }
         options={Object.entries(states).map(([value, label]) => ({ value, label }))} onChange={value => { setState(value); setPage(1); }} /></Form.Item>
       <Form.Item name="product" label="产品品项"><Input aria-label="结果产品 SKU" placeholder="输入 SKU 编码" maxLength={128} allowClear /></Form.Item>
       <Form.Item name="rule" label="筛选规则"><Input aria-label="结果筛选规则" placeholder="模板名或筛选条件" maxLength={128} allowClear /></Form.Item>
+      <Form.Item name="generatedDate" label="结果表生成时间"><Input aria-label="结果表生成时间" type="date" /></Form.Item>
       <Form.Item name="date" label="计划日期"><Input aria-label="结果计划日期" type="date" /></Form.Item>
       <div className={styles.actions}><Button type="primary" htmlType="submit">查询结果</Button>
         <Button onClick={() => refresh(value => value + 1)}>刷新结果</Button></div>
