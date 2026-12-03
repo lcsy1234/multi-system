@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -47,6 +48,13 @@ func renderInspectionJob(ctx context.Context, store ledger.Store, job ledger.Aut
 	input, err := store.AutomationInput(ctx, job.ID)
 	if err != nil {
 		return err
+	}
+	if rules.Discover {
+		var groups []discoveredGroup
+		if err = json.Unmarshal(input.Groups, &groups); err != nil {
+			return err
+		}
+		return renderDiscoveredBatch(ctx, store, job, release, rules, input, groups, now)
 	}
 	split, err := report.SplitFactoryReportsBySKU(rules.FactoryField, rules.SplitFields, rules.Factories, rules.SKUField, input.Records)
 	if err != nil {
@@ -111,4 +119,72 @@ func inspectionResultTags(records []map[string]string, filters []inspectionFilte
 	}
 	add("rule", keyword)
 	return tags
+}
+
+func renderDiscoveredBatch(ctx context.Context, store ledger.Store, job ledger.AutomationJob, release ledger.AutomationRelease, rules inspectionScheduleRules, input ledger.FrozenAutomationInput, groups []discoveredGroup, now func() time.Time) error {
+	done, err := store.CompletedAutomationGroups(ctx, job.ID)
+	if err != nil {
+		return err
+	}
+	run := preparedInspectionRun{records: input.Records, skuField: rules.SKUField, splitFields: rules.SplitFields}
+	layoutID := release.ID
+	original, sheets := release.Original, rules.Sheets
+	for _, group := range groups {
+		key := group.Class.ID()
+		if done[key] {
+			continue
+		}
+		var dims []string
+		for _, p := range group.Class.Parts() {
+			dims = append(dims, p.Value)
+		}
+		records := run.groupRecords(report.FactoryReportGroup{Dimensions: dims, RowIndexes: group.Rows})
+		item := ledger.AutomationItem{GroupKey: key, Dimensions: dims}
+		factories := rules.Factories
+		if index := slices.Index(rules.SplitFields, rules.FactoryField); index >= 0 {
+			factories = []string{dims[index]}
+		}
+		item.Factory = factories[0]
+		for _, factory := range factories {
+			item.Tags = append(item.Tags, ledger.AutomationItemTag{Kind: "scope", Value: factory})
+		}
+		item.Tags = append(item.Tags, inspectionResultTags(records, append(slices.Clone(rules.Filters), group.Filters...), rules.Keyword)...)
+		item.Tags = append(item.Tags, ledger.AutomationItemTag{Kind: "combination", Value: group.Class.Label}, ledger.AutomationItemTag{Kind: "parent_version", Value: strconv.Itoa(group.Class.ParentVersion)})
+		if len(records) == 0 {
+			item.Tags = append(item.Tags, ledger.AutomationItemTag{Kind: "match", Value: "无匹配数据"})
+		}
+		wanted := group.Class.ReleaseID
+		if wanted == "" {
+			wanted = release.ID
+		}
+		if layoutID != wanted {
+			original, sheets, err = inspectionReleaseLayout(ctx, store, wanted)
+			if err != nil {
+				return err
+			}
+			layoutID = wanted
+		}
+		result, err := renderDiscoveredWorkbook(original, sheets, input.Fields, records, &group)
+		if err != nil {
+			item.ErrorMessage = err.Error()
+		} else {
+			item.Workbook = result.Workbook
+		}
+		if err := store.SaveAutomationItem(ctx, job, item, now()); err != nil {
+			return err
+		}
+	}
+	return store.FinishAutomationRender(ctx, job, len(groups), now())
+}
+
+func inspectionReleaseLayout(ctx context.Context, store ledger.Store, id string) ([]byte, []columnReportSheet, error) {
+	release, err := store.AutomationRelease(ctx, id)
+	if err != nil {
+		return nil, nil, err
+	}
+	var rules inspectionScheduleRules
+	if err := json.Unmarshal(release.Rules, &rules); err != nil {
+		return nil, nil, err
+	}
+	return release.Original, rules.Sheets, nil
 }

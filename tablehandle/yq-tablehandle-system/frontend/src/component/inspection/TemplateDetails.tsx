@@ -10,7 +10,7 @@ export function FilterStatus({ row }: { row: ArchiveRow }) {
 }
 
 export function SplitTags({ row }: { row: ArchiveRow }) {
-  if (row.classification) return <span>{row.classification.label}（{row.classification.value}）</span>;
+  if (row.classification) return <span>{(row.classification.conditions ?? [row.classification]).map(part=>part.label+'（'+part.value+'）').join(' / ')}</span>;
   if (!row.splitFields?.length) return <span className={styles.muted}>未设置</span>;
   return <div className={styles.tags}>{row.splitFields.map(field =>
     <Tag key={field.key} title={field.key}>{field.label}</Tag>
@@ -50,12 +50,12 @@ export default function TemplateDetails({ row, stamp }: { row: ArchiveRow; stamp
       {row.imported && <Descriptions.Item label="导入">{row.importer} · {stamp(row.imported)}</Descriptions.Item>}
     </Descriptions>
     <details><summary>字段绑定（{bindings.length}）</summary>
-      {bindings.length ? <table><thead><tr><th>工作表</th><th>单元格</th><th>字段或公式</th></tr></thead>
-        <tbody>{bindings.map(({sheet,cell,value}) => <tr key={JSON.stringify([sheet,cell])}><td>{sheet}</td><td>{cell}</td><td>{value}</td></tr>)}</tbody></table>
+      {bindings.length ? <table><thead><tr><th>序号</th><th>工作表</th><th>单元格</th><th>字段或公式</th></tr></thead>
+        <tbody>{bindings.map(({sheet,cell,value}, index) => <tr key={JSON.stringify([sheet,cell])}><td>{index + 1}</td><td>{sheet}</td><td>{cell}</td><td>{value}</td></tr>)}</tbody></table>
         : <p>暂无字段绑定</p>}
     </details>
     <details><summary>条件格式（{conditions.length}）</summary>
-      {conditions.length ? <ul>{conditions.map((rule,index) => <li key={index}>{rule.sheet} · {rule.range}：{comparisons[rule.mode]} {rule.value}，填充{fills[rule.color]}</li>)}</ul>
+      {conditions.length ? <ol>{conditions.map((rule,index) => <li key={index}>{rule.sheet} · {rule.range}：{comparisons[rule.mode]} {rule.value}，填充{fills[rule.color]}</li>)}</ol>
         : <p>暂无条件格式</p>}
     </details>
   </div>;

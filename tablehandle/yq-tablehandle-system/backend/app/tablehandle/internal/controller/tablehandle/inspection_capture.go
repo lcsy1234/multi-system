@@ -15,6 +15,7 @@ import (
 const inspectionCaptureLease = 2 * time.Minute
 
 type inspectionScheduleRules struct {
+	Discover     bool                `json:"discover,omitempty"`
 	DailyTime    string              `json:"dailyTime"`
 	TimeField    string              `json:"timeField"`
 	FactoryField string              `json:"factoryField"`
@@ -35,52 +36,69 @@ func captureNextInspection(ctx context.Context, store ledger.Store, source inspe
 	if err != nil || job == nil {
 		return job, err
 	}
-	input, err := readInspectionJob(ctx, store, source, *job)
+	err = captureInspectionJob(ctx, store, source, *job, now)
 	if err != nil {
 		if ctx.Err() == nil {
-			if failure := store.FailAutomationCapture(ctx, *job, now()); failure != nil {
+			message := "巡检取数失败"
+			var invalid apiError
+			if errors.As(err, &invalid) {
+				message = invalid.message
+			}
+			if failure := store.FailAutomationCapture(ctx, *job, now(), message); failure != nil {
 				return job, errors.Join(err, failure)
 			}
 			job.State = consts.ReportJobSourceFailed
 		}
 		return job, err
 	}
-	if err := store.FreezeAutomationInput(ctx, *job, input, now()); err != nil {
-		return job, err
-	}
+
 	job.State = consts.ReportJobReady
 	return job, nil
 }
 
-func readInspectionJob(ctx context.Context, store ledger.Store, source inspectionSource, job ledger.AutomationJob) (ledger.FrozenAutomationInput, error) {
+func captureInspectionJob(ctx context.Context, store ledger.Store, source inspectionSource, job ledger.AutomationJob, now func() time.Time) error {
 	glog.Infof(ctx, "按发布版本读取自动巡检来源")
 	release, err := store.AutomationRelease(ctx, job.ReleaseID)
 	if err != nil {
-		return ledger.FrozenAutomationInput{}, err
+		return err
 	}
 	var rules inspectionScheduleRules
 	if err := json.Unmarshal(release.Rules, &rules); err != nil {
-		return ledger.FrozenAutomationInput{}, err
+		return err
 	}
 	scope := inspectionRunScope{
-		timeField: rules.TimeField, hours: release.WindowHours, factoryField: rules.FactoryField,
+		discover: rules.Discover, timeField: rules.TimeField, hours: release.WindowHours, factoryField: rules.FactoryField,
 		factories: rules.Factories, splitFields: rules.SplitFields, skuField: rules.SKUField, filters: rules.Filters, keyword: rules.Keyword,
 	}
 	run, err := prepareInspectionRun(ctx, source, scope, job.PlannedAt)
 	if err != nil {
-		return ledger.FrozenAutomationInput{}, err
+		return err
 	}
 	if !run.from.Equal(job.From) || !run.until.Equal(job.Until) {
-		return ledger.FrozenAutomationInput{}, errors.New("巡检任务的取数时间窗口与发布版本不一致")
+		return errors.New("巡检任务的取数时间窗口与发布版本不一致")
 	}
-	summary, err := json.Marshal(struct {
-		Coverage          map[string]report.FactoryCoverage `json:"coverage"`
-		InvalidRowIndexes []int                             `json:"invalidRowIndexes"`
-	}{run.split.Coverage, run.split.InvalidRowIndexes})
-	if err != nil {
-		return ledger.FrozenAutomationInput{}, err
-	}
-	return ledger.FrozenAutomationInput{
-		Fields: run.fields, Records: run.records, Summary: summary,
-	}, nil
+	return store.FreezeClassifications(ctx, job, now(), func(resolve ledger.ClassificationResolver) (ledger.FrozenAutomationInput, error) {
+		batch, err := prepareDiscoveredBatch(ctx, resolve, release, rules, run)
+		if err != nil {
+			return ledger.FrozenAutomationInput{}, err
+		}
+		var groups json.RawMessage
+		if batch != nil {
+			groups, err = json.Marshal(batch.Groups)
+			if err != nil {
+				return ledger.FrozenAutomationInput{}, err
+			}
+		}
+		summary, err := json.Marshal(struct {
+			Discovery         *discoveryStats                   `json:"discovery,omitempty"`
+			Coverage          map[string]report.FactoryCoverage `json:"coverage"`
+			InvalidRowIndexes []int                             `json:"invalidRowIndexes"`
+		}{batch.stats(), run.split.Coverage, run.split.InvalidRowIndexes})
+		if err != nil {
+			return ledger.FrozenAutomationInput{}, err
+		}
+		return ledger.FrozenAutomationInput{
+			Groups: groups, Fields: run.fields, Records: run.records, Summary: summary,
+		}, nil
+	})
 }

@@ -37,7 +37,7 @@ export function useReportBindings(sheets: SheetView[], draft: TemplateDraft | un
       return keys.map(key => ({key, field: label, location: `${sheet.name} · ${address}`}));
     }));
   }), [draft, sheets, targets]);
-  function filled(sheet: SheetView) {
+  function filled(sheet: SheetView, row = selection?.row) {
     const values = { ...draft?.edits[sheet.name] },
       missing: string[] = [];
     for (const [bound, field] of Object.entries(
@@ -47,7 +47,7 @@ export function useReportBindings(sheets: SheetView[], draft: TemplateDraft | un
       const address = targets.get(sheet.name)?.get(bound);
       if (!address) { missing.push(`${sheet.name} ${bound}（没有可填写的目标格）`); continue; }
       if (address !== bound && targets.get(sheet.name)?.get(address) === address) continue;
-      const resolved = resolveBinding(field);
+      const resolved = resolveBinding(field, row);
       const result = resolved.value ?? "";
       const template =
         values[address] ??

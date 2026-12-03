@@ -1,8 +1,12 @@
+import { rowNumberColumn } from './rowNumberColumn';
+import { templateNames, templateTitle } from '../../utils/reportTemplateNames';
+import { resultFactoryCatalog } from './resultFactoryCatalog';
 import { useContext, useEffect, useState } from 'react';
 import { Alert, Button, Drawer, Form, Input, Select, Space, Table, Tag } from 'antd';
 import { FETCH_URLS } from '../../config.url.tablehandle';
 import { RequestContext } from '../../service';
 import { downloadFile } from '../../utils/download';
+import styles from './AutomationResults.module.less';
 import OnlineWorkbook from './OnlineWorkbook';
 import AutomationReviewWorkbook from './AutomationReviewWorkbook';
 import { WorkbookComparison } from './AutomationJobs';
@@ -22,7 +26,7 @@ type Result = {
   products?: string[] | null;
   rules?: string[] | null;
   dimensions: string[];
-  splitFields: string[];
+  splitFields: string[]; factories?:string[]; combination?:string; match?:string;
   state: string;
   errorMessage?: string;
   hasWorkbook: boolean;
@@ -34,6 +38,9 @@ type Result = {
   until: string;
 };
 
+const classifiedTitle = (row: Result) =>
+  templateNames(row.templateName, row.combination ? row.combination.split(' / ') : row.dimensions).classified;
+
 type ResultPage = { items: Result[]; total: number };
 type SourcePage = { fields: string[]; rows: Record<string, string>[]; total: number };
 type SourceRow = { index: number; values: Record<string, string> };
@@ -43,6 +50,10 @@ const resultPath = (result: Result) => `${base}/${encodeURIComponent(result.jobI
 
 export default function AutomationResults({ factories }: { factories: string[] }) {
   const request = useContext(RequestContext);
+  const [form] = Form.useForm();
+  const factoryOptions = [...new Set([...Object.keys(resultFactoryCatalog), ...factories])].map(value => ({
+    value, label: resultFactoryCatalog[value] ? `${resultFactoryCatalog[value].name}（${value}）` : value,
+  }));
   const [factory, setFactory] = useState<string>();
   const [state, setState] = useState<string>();
   const [search, setSearch] = useState<Search>({});
@@ -54,6 +65,12 @@ export default function AutomationResults({ factories }: { factories: string[] }
   const [busy, setBusy] = useState(false);
   useEffect(() => {
     let active = true;
+    if (factory && !factories.includes(factory)) {
+      setResult({items: [], total: 0});
+      setError('当前账号没有该工厂的报表查看权限。');
+      setBusy(false);
+      return;
+    }
     const params = new URLSearchParams({ page: String(page) });
     if (factory) params.set('factory', factory);
     if (state) params.set('state', state);
@@ -68,35 +85,45 @@ export default function AutomationResults({ factories }: { factories: string[] }
       if (active) setError(errorText(error));
     }).finally(() => { if (active) setBusy(false); });
     return () => { active = false; };
-  }, [request, factory, state, search, page, revision]);
-  return <section aria-label="自动报表结果">
-    <h3>自动报表结果</h3>
+  }, [request, factories, factory, state, search, page, revision]);
+  return <section className={styles.results} aria-label="自动报表结果">
+    <header className={styles.heading}><h3>自动报表结果</h3><span>共 {result.total} 条</span></header>
     {error && <Alert type="error" showIcon message={error} />}
-    <Form layout="inline" onFinish={values => { setSearch(values as Search); setPage(1); }}>
-      <Form.Item label="工厂"><Select aria-label="结果工厂" allowClear style={{ minWidth: 145 }} value={factory}
-        options={factories.map(value => ({ value, label: value }))} onChange={value => { setFactory(value); setPage(1); }} /></Form.Item>
-      <Form.Item label="状态"><Select aria-label="结果状态" allowClear style={{ minWidth: 145 }} value={state}
+    <Form form={form} className={styles.filters} layout="vertical" onFinish={values => { setSearch(values as Search); setPage(1); }}>
+      <Form.Item label="工厂"><Select aria-label="结果工厂" showSearch optionFilterProp="label" allowClear placeholder="全部工厂" value={factory}
+        options={factoryOptions} onChange={value => {
+          form.setFieldsValue({line: undefined});
+          setSearch(previous => ({...previous, line: undefined}));
+          setFactory(value);
+          setPage(1);
+        }} /></Form.Item>
+      <Form.Item name="line" label="产线">{factory && !resultFactoryCatalog[factory]
+        ? <Input aria-label="结果产线编码" placeholder="输入产线编码" maxLength={128} allowClear />
+        : <Select aria-label="结果产线编码" placeholder={factory ? '全部产线' : '请先选择工厂'} disabled={!factory}
+            showSearch allowClear optionFilterProp="label" options={factory ? resultFactoryCatalog[factory]?.lines : []} />}</Form.Item>
+      <Form.Item label="状态"><Select aria-label="结果状态" allowClear placeholder="全部状态" value={state}
         options={Object.entries(states).map(([value, label]) => ({ value, label }))} onChange={value => { setState(value); setPage(1); }} /></Form.Item>
-      <Form.Item name="line" label="产线"><Input aria-label="结果产线编码" placeholder="输入产线编码" maxLength={128} allowClear /></Form.Item>
       <Form.Item name="product" label="产品品项"><Input aria-label="结果产品 SKU" placeholder="输入 SKU 编码" maxLength={128} allowClear /></Form.Item>
       <Form.Item name="rule" label="筛选规则"><Input aria-label="结果筛选规则" placeholder="模板名或筛选条件" maxLength={128} allowClear /></Form.Item>
       <Form.Item name="date" label="计划日期"><Input aria-label="结果计划日期" type="date" /></Form.Item>
-      <Form.Item><Button type="primary" htmlType="submit">查询结果</Button></Form.Item>
-      <Form.Item><Button onClick={() => refresh(value => value + 1)}>刷新结果</Button></Form.Item>
+      <div className={styles.actions}><Button type="primary" htmlType="submit">查询结果</Button>
+        <Button onClick={() => refresh(value => value + 1)}>刷新结果</Button></div>
     </Form>
-    <Table<Result> size="small" loading={busy} scroll={{ x: 'max-content' }} rowKey={row => `${row.jobId}/${row.groupKey}`} dataSource={result.items}
+    <Table<Result> size="middle" tableLayout="fixed" loading={busy} scroll={{ x: 1840 }} rowKey={row => `${row.jobId}/${row.groupKey}`} dataSource={result.items}
       pagination={{ current: page, pageSize: size, total: result.total, showSizeChanger: false, onChange: setPage }}
       columns={[
-        { title: '模板', render: (_, row) => `${row.templateName} · V${row.templateVersion}` },
-        { title: '工厂', dataIndex: 'factory' },
-        { title: '产品品项', render: (_, row) => row.products?.join('、') || '—' },
-        { title: '涉及产线', render: (_, row) => row.lines?.join('、') || '—' },
-        { title: '筛选规则', render: (_, row) => row.rules?.join('；') || '—' },
-        { title: '取数窗口（北京时间）', render: (_, row) => `${asBeijing(row.from)} 至 ${asBeijing(row.until)}` },
-        { title: '计划时点（北京时间）', render: (_, row) => asBeijing(row.plannedAt) },
-        { title: '首次生成（北京时间）', render: (_, row) => asBeijing(row.generatedAt) },
-        { title: '状态', render: (_, row) => <Tag color={row.state === 'FAILED' ? 'red' : 'blue'}>{states[row.state] ?? row.state}</Tag> },
-        { title: '操作', render: (_, row) => <Button type="link" onClick={() => setSelected(row)}>查看详情</Button> },
+          rowNumberColumn(page, size),
+        { title: '通用模板', width: 216, ellipsis: true, render: (_, row) => `${templateTitle(row.templateName)} · V${row.templateVersion}` },
+        { title: '分类模板', width: 320, ellipsis: true, render: (_,row)=>classifiedTitle(row) || '—' },
+        { title: '工厂', width: 105, ellipsis: true, render: (_,row)=>row.factories?.join('、') ?? row.factory },
+        { title: '产品品项', width: 152, ellipsis: true, render: (_, row) => row.products?.join('、') || '—' },
+        { title: '涉及产线', width: 130, ellipsis: true, render: (_, row) => row.lines?.join('、') || '—' },
+        { title: '筛选规则', width: 240, ellipsis: true, render: (_, row) => row.rules?.join('；') || '—' },
+        { title: '取数窗口（北京时间）', width: 260, ellipsis: true, render: (_, row) => `${asBeijing(row.from)} 至 ${asBeijing(row.until)}` },
+        { title: '计划时点（北京时间）', width: 166, ellipsis: true, render: (_, row) => asBeijing(row.plannedAt) },
+        { title: '首次生成（北京时间）', width: 166, ellipsis: true, render: (_, row) => asBeijing(row.generatedAt) },
+        { title: '状态', width: 105, ellipsis: true, render: (_, row) => <Tag color={row.state === 'FAILED' ? 'red' : row.state === 'CONFIRMED' ? 'green' : 'blue'}>{row.match ?? states[row.state] ?? row.state}</Tag> },
+        { title: '操作', width: 96, fixed: 'right', render: (_, row) => <Button type="link" onClick={() => setSelected(row)}>查看详情</Button> },
       ]} />
     <Drawer width="min(1120px, 96vw)" title={selected?.templateName} visible={!!selected} onClose={() => setSelected(undefined)} destroyOnClose>
       {selected && <ResultDetail key={resultPath(selected)} selection={selected} onChanged={() => refresh(value => value + 1)} />}
@@ -147,9 +174,11 @@ function ResultDetail({ selection, onChanged }: { selection: Result; onChanged: 
   return <>
     {error && <Alert type="error" showIcon message={error} />}
     {!detail ? !error && <p>正在加载报表详情…</p> : <>
-      <p>工厂 {detail.factory} · 模板 V{detail.templateVersion} · {states[detail.state] ?? detail.state}</p>
+      <p>工厂 {detail.factories?.join('、') ?? detail.factory} · 模板 V{detail.templateVersion} · {states[detail.state] ?? detail.state}</p>
+      <p>通用模板：{templateTitle(detail.templateName)}</p>
+      <p>分类模板：{classifiedTitle(detail) || '—'}</p>
       <p>取数窗口 {asBeijing(detail.from)} 至 {asBeijing(detail.until)}（不含结束时刻）</p>
-      <p>拆表组合 {detail.dimensions.map((value, index) => `${detail.splitFields?.[index] ?? ''} ${value}`.trim()).join(' · ')}</p>
+      <p>拆表组合 {detail.combination || detail.dimensions.join(' / ')} {detail.match}</p>
       {detail.lines?.length ? <p>涉及产线 {detail.lines.join('、')}</p> : null}
       {detail.products?.length ? <p>产品品项 {detail.products.join('、')}</p> : null}
       {detail.rules?.length ? <p>发布时筛选 {detail.rules.join('；')}</p> : null}
@@ -172,7 +201,7 @@ function ResultDetail({ selection, onChanged }: { selection: Result; onChanged: 
       }} />}
       {source && <Table<SourceRow> size="small" loading={busy} scroll={{ x: 'max-content' }}
         rowKey={(row) => String(row.index)} dataSource={source.rows.map((values, index) => ({ index, values }))}
-        columns={source.fields.map(field => ({ title: field, render: (_, row) => row.values[field] ?? '' }))}
+        columns={[rowNumberColumn(page, size), ...source.fields.map(field => ({ title: field, render: (_: unknown, row: SourceRow) => row.values[field] ?? '' }))]}
         pagination={{ current: page, pageSize: size, total: source.total, showSizeChanger: false, onChange: current => void loadSource(current) }} />}
     </>}
   </>;

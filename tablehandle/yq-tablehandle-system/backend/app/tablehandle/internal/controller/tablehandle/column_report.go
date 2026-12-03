@@ -146,7 +146,11 @@ func generateColumnReport(directory string, input *columnReportRequest) (*column
 }
 
 func writeColumnReport(original io.Reader, input *columnReportRequest) (*columnReportResponse, error) {
-	if len(input.Sheets) == 0 || len(input.Sheets) > 32 || len(input.Fields) == 0 || len(input.Fields) > 500 || len(input.Records) == 0 || len(input.Records) > inspectionBatchCapacity {
+	return writeGroupedColumnReport(original, input, nil)
+}
+
+func writeGroupedColumnReport(original io.Reader, input *columnReportRequest, group *discoveredGroup) (*columnReportResponse, error) {
+	if len(input.Sheets) == 0 || len(input.Sheets) > 32 || len(input.Fields) == 0 || len(input.Fields) > 500 || (len(input.Records) == 0 && group == nil) || len(input.Records) > inspectionBatchCapacity {
 		return nil, apiError{400, "模板、工作表或记录数量无效"}
 	}
 	book, err := excelize.OpenReader(original, openOptions)
@@ -174,7 +178,17 @@ func writeColumnReport(original io.Reader, input *columnReportRequest) (*columnR
 				return nil, apiError{400, "工作表列数与原件不符"}
 			}
 		}
-		plan, err := writeReportSheet(book, sheet, input.Fields, input.Records)
+		if group != nil {
+			if err := bindGroupHeaders(book, &sheet, group); err != nil {
+				return nil, err
+			}
+		}
+		var plan report.ColumnPlan
+		if len(input.Records) == 0 {
+			err = clearEmptyGroup(book, sheet)
+		} else {
+			plan, err = writeReportSheet(book, sheet, input.Fields, input.Records)
+		}
 		if err != nil {
 			return nil, apiError{400, err.Error()}
 		}

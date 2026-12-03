@@ -5,6 +5,8 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -14,6 +16,9 @@ import (
 )
 
 type AutomationResult struct {
+	Factories       []string  `json:"factories,omitempty"`
+	Combination     string    `json:"combination,omitempty"`
+	Match           string    `json:"match,omitempty"`
 	JobID           string    `json:"jobId"`
 	ParentJobID     string    `json:"parentJobId,omitempty"`
 	GroupKey        string    `json:"groupKey"`
@@ -88,7 +93,8 @@ func automationResultScope(factories []string) (string, []any) {
 		args = append(args, value)
 		fields = append(fields, fmt.Sprintf("$%d", len(args)))
 	}
-	return " AND i.factory IN (" + strings.Join(fields, ",") + ")", args
+	allowed := strings.Join(fields, ",")
+	return " AND i.factory IN (" + allowed + ") AND NOT EXISTS (SELECT 1 FROM auto_item_tag t WHERE " + automationTagMatches + " AND t.kind='scope' AND t.value NOT IN (" + allowed + "))", args
 }
 
 func (s Store) ListAutomationResults(ctx context.Context, factories []string, query AutomationResultsQuery) (AutomationResultsPage, error) {
@@ -103,7 +109,7 @@ func (s Store) ListAutomationResults(ctx context.Context, factories []string, qu
 	where, args := automationResultScope(factories)
 	if query.Factory != "" {
 		args = append(args, query.Factory)
-		where += fmt.Sprintf(" AND i.factory=$%d", len(args))
+		where += fmt.Sprintf(" AND (i.factory=$%d OR EXISTS (SELECT 1 FROM auto_item_tag t WHERE "+automationTagMatches+" AND t.kind='scope' AND t.value=$%d))", len(args), len(args))
 	}
 	if query.State != "" {
 		args = append(args, query.State)
@@ -206,6 +212,18 @@ func loadAutomationResultTags(ctx context.Context, db interface {
 		}
 		item := items[key]
 		switch tag.Kind {
+		case "scope":
+			item.Factories = append(item.Factories, tag.Value)
+		case "parent_version":
+			version, err := strconv.Atoi(tag.Value)
+			if err != nil {
+				return err
+			}
+			item.TemplateVersion = version
+		case "combination":
+			item.Combination = tag.Value
+		case "match":
+			item.Match = tag.Value
 		case "line":
 			item.Lines = append(item.Lines, tag.Value)
 		case "product":
@@ -214,7 +232,94 @@ func loadAutomationResultTags(ctx context.Context, db interface {
 			item.Rules = append(item.Rules, tag.Value)
 		}
 	}
-	return rows.Err()
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	if err := rows.Close(); err != nil {
+		return err
+	}
+	return loadHistoricalCombinations(ctx, db, results)
+}
+
+// Older results only stored dimension values. Resolve their labels from the job's
+// frozen input so later factory or product renames do not change historical reports.
+func loadHistoricalCombinations(ctx context.Context, db interface {
+	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
+}, results []AutomationResult) error {
+	type source struct{ job, factory, key, display string }
+	type position struct{ item, dimension int }
+	lookups := map[source]map[string][]position{}
+	labels := make([][]string, len(results))
+	for i, item := range results {
+		if item.Combination != "" || len(item.SplitFields) != len(item.Dimensions) {
+			continue
+		}
+		labels[i] = append([]string(nil), item.Dimensions...)
+		for j, key := range item.SplitFields {
+			display := ClassificationDisplayField(key)
+			if display == key {
+				continue
+			}
+			src := source{item.JobID, item.Factory, key, display}
+			if lookups[src] == nil {
+				lookups[src] = map[string][]position{}
+			}
+			value := item.Dimensions[j]
+			lookups[src][value] = append(lookups[src][value], position{i, j})
+			labels[i][j] = "名称未记录"
+		}
+	}
+	for src, wanted := range lookups {
+		rows, err := db.QueryContext(ctx, `SELECT DISTINCT payload->>CAST($1 AS TEXT), payload->>CAST($2 AS TEXT)
+   FROM auto_input WHERE job_code=$3 AND seq>0 AND is_deleted=false AND payload->>'factory_code'=$4 ORDER BY 1,2`,
+			src.key, src.display, src.job, src.factory)
+		if err != nil {
+			return err
+		}
+		resolved := map[string][]string{}
+		for rows.Next() {
+			var raw, name sql.NullString
+			if err := rows.Scan(&raw, &name); err != nil {
+				rows.Close()
+				return err
+			}
+			codes, names := []string{raw.String}, []string{name.String}
+			if src.key == "sku_codes" {
+				codes, names = strings.Split(raw.String, ","), strings.Split(name.String, ",")
+			}
+			if len(codes) != len(names) {
+				continue
+			}
+			for n, code := range codes {
+				label := strings.TrimSpace(names[n])
+				if label == "" {
+					continue
+				}
+				code = strings.TrimSpace(code)
+				if _, ok := wanted[code]; ok && !slices.Contains(resolved[code], label) {
+					resolved[code] = append(resolved[code], label)
+				}
+			}
+		}
+		for code, names := range resolved {
+			for _, pos := range wanted[code] {
+				labels[pos.item][pos.dimension] = strings.Join(names, "、")
+			}
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return err
+		}
+		if err := rows.Close(); err != nil {
+			return err
+		}
+	}
+	for i, parts := range labels {
+		if len(parts) > 0 {
+			results[i].Combination = strings.Join(parts, " / ")
+		}
+	}
+	return nil
 }
 
 func (s Store) AuthorizedAutomationWorkbook(ctx context.Context, factories []string, jobID, groupKey string) ([]byte, error) {

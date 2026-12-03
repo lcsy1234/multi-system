@@ -218,3 +218,45 @@ func (s Store) claimAutomationPhase(ctx context.Context, now time.Time, lease ti
 	}
 	return &job, nil
 }
+
+func (s Store) QueueManualInspection(ctx context.Context, input SchedulePublication, key, actor string) (AutomationJob, error) {
+	glog.Infof(ctx, "登记手动巡检批次")
+	planned := input.NextAt.UTC()
+	from, until, err := report.ScheduledWindow(planned, input.WindowHours)
+	if err != nil {
+		return AutomationJob{}, err
+	}
+	id := "manual-" + key
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return AutomationJob{}, err
+	}
+	defer tx.Rollback()
+	result, err := tx.ExecContext(ctx, `INSERT INTO auto_release(code,template_code,template_version,template_name,source,config,rules,original,window_hours,created_name)
+ SELECT $1,code,version,name,source,config,$2,original,$3,$4 FROM report_template WHERE code=$5 AND version=$6 AND is_deleted=false ON CONFLICT(code) DO NOTHING`,
+		id, string(input.Rules), input.WindowHours, actor, input.TemplateCode, input.TemplateVersion)
+	if err != nil {
+		return AutomationJob{}, err
+	}
+	n, err := result.RowsAffected()
+	if err != nil {
+		return AutomationJob{}, err
+	}
+	if n == 0 {
+		var match int
+		err := tx.QueryRowContext(ctx, "SELECT 1 FROM auto_release WHERE code=$1 AND template_code=$2 AND template_version=$3 AND created_name=$4", id, input.TemplateCode, input.TemplateVersion, actor).Scan(&match)
+		if err != nil {
+			return AutomationJob{}, Conflict
+		}
+	} else {
+		_, err = tx.ExecContext(ctx, `INSERT INTO auto_job(code,release_code,scheduled_at,start_at,end_at,generation,state,created_name) VALUES($1,$1,$2,$3,$4,0,$5,$6)`, id, until, from, until, consts.ReportJobPending, actor)
+		if err != nil {
+			return AutomationJob{}, err
+		}
+	}
+	job, err := scanAutomationJob(tx.QueryRowContext(ctx, "SELECT "+jobColumns+jobFrom+" WHERE j.code=$1", id))
+	if err != nil {
+		return job, err
+	}
+	return job, tx.Commit()
+}

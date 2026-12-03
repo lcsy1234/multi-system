@@ -192,6 +192,9 @@ func inspectionReaderFor(db inspectionQueries, err error) func(string) inspectio
 				if filter.Start != "" && filter.End != "" {
 					conditions = append(conditions, col+" >= ? AND "+col+" < ?")
 					args = append(args, filter.Start, filter.End)
+				} else if filter.Key == automationSKUField {
+					conditions = append(conditions, "EXISTS (WITH RECURSIVE sku(value,rest) AS (SELECT '',"+col+"||',' UNION ALL SELECT trim(substr(rest,1,instr(rest,',')-1)),substr(rest,instr(rest,',')+1) FROM sku WHERE rest<>'') SELECT 1 FROM sku WHERE value=? AND value<>'')")
+					args = append(args, filter.Value)
 				} else {
 					conditions = append(conditions, col+" = ?")
 					args = append(args, filter.Value)

@@ -1,9 +1,10 @@
 import type { ColumnLayout } from '../types/columnLayout';
 
 export type CellBinding = string | { formula: string };
-export type Classification = { parentId: string; parentVersion: number; key: string; value: string; label: string };
+export type Classification = { conditions?: {key:string;value:string;label:string}[]; parentId: string; parentVersion: number; key: string; value: string; label: string };
 export type TemplateDraft = {
   classification?: Classification;
+  splitFields?: string[];
   id: string;
   name: string;
   version?: number;

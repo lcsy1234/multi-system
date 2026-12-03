@@ -4,7 +4,7 @@ import { inspectionMatrix } from './inspectionMatrix';
 import { bindingTargets, coords, type SheetView } from './templateSheet';
 
 export function classificationHeaderCells(draft: TemplateDraft, sheets: SheetView[], key: string) {
-  const displayField = key.endsWith('_code') ? key.replace(/_code$/, '_name') : key;
+  const displayField = key === 'sku_codes' ? 'sku_names' : key.endsWith('_code') ? key.replace(/_code$/, '_name') : key;
   return sheets.flatMap(sheet => {
     const bindings = draft.bindings?.[sheet.name] ?? {};
     const edits = draft.edits[sheet.name] ?? {};
@@ -25,16 +25,16 @@ export function classificationHeaderCells(draft: TemplateDraft, sheets: SheetVie
 }
 
 export function withClassificationHeaders(draft: TemplateDraft, sheets: SheetView[], classification: Classification): TemplateDraft {
-  const cells = classificationHeaderCells(draft, sheets, classification.key);
-  if (!cells.length) throw Error('请先在通用模板中绑定拆表字段对应的表头单元格');
   const edits = { ...draft.edits };
   const bindings = { ...draft.bindings };
-  for (const cell of cells) {
+  for (const part of classification.conditions ?? [classification]) {
+  for (const cell of classificationHeaderCells(draft,sheets,part.key)) {
     const placeholder = /\{[^{}]+\}|\$[^\s$：:]+\.[A-Za-z_][A-Za-z_0-9]*/g;
-    const text = cell.text.match(placeholder) ? cell.text.replace(placeholder, () => classification.label) : classification.label;
+    const text = cell.text.match(placeholder) ? cell.text.replace(placeholder, () => part.label) : part.label;
     edits[cell.sheet] = { ...edits[cell.sheet], [cell.address]: text };
     bindings[cell.sheet] = { ...bindings[cell.sheet] };
     delete bindings[cell.sheet][cell.binding];
+  }
   }
   return { ...draft, edits, bindings };
 }

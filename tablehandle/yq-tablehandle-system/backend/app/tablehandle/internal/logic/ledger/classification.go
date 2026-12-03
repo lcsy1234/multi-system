@@ -13,12 +13,19 @@ import (
 	"github.com/gogf/gf/v2/os/glog"
 )
 
+type Condition struct {
+	Key   string `json:"key"`
+	Value string `json:"value"`
+	Label string `json:"label"`
+}
 type Classification struct {
-	ParentID      string `json:"parentId"`
-	ParentVersion int    `json:"parentVersion"`
-	Key           string `json:"key"`
-	Value         string `json:"value"`
-	Label         string `json:"label"`
+	ReleaseID     string      `json:"releaseId,omitempty"`
+	Conditions    []Condition `json:"conditions,omitempty"`
+	ParentID      string      `json:"parentId"`
+	ParentVersion int         `json:"parentVersion"`
+	Key           string      `json:"key"`
+	Value         string      `json:"value"`
+	Label         string      `json:"label"`
 }
 
 type ClassificationChoice struct{ Value, Label string }
@@ -34,16 +41,22 @@ func (c Classification) Filters(ctx context.Context, config json.RawMessage) (ma
 	if err := json.Unmarshal(config, &input); err != nil {
 		return nil, err
 	}
-	displayField := ClassificationDisplayField(c.Key)
-	value, label := input.Defaults[c.Key], input.Defaults[displayField]
-	if (value != "" && value != c.Value) || (displayField != c.Key && label != "" && label != c.Label) {
-		return nil, fmt.Errorf("固定筛选与分类条件冲突：%s", c.Label)
-	}
-	fixed := map[string]string{c.Key: c.Value}
+	fixed := map[string]string{}
 	for _, key := range input.Fields {
-		if value := input.Defaults[key]; value != "" && key != displayField {
-			fixed[key] = value
+		if v := input.Defaults[key]; v != "" {
+			fixed[key] = v
 		}
+	}
+	for _, part := range c.Parts() {
+		name := ClassificationDisplayField(part.Key)
+		if v := input.Defaults[part.Key]; v != "" && v != part.Value {
+			return nil, fmt.Errorf("固定筛选与分类条件冲突：%s", part.Label)
+		}
+		if name != part.Key && input.Defaults[name] != "" && input.Defaults[name] != part.Label {
+			return nil, fmt.Errorf("固定筛选与分类条件冲突：%s", part.Label)
+		}
+		delete(fixed, name)
+		fixed[part.Key] = part.Value
 	}
 	return fixed, nil
 }
@@ -65,13 +78,12 @@ func (s Store) Derive(ctx context.Context, parentID string, version int, key str
 	ids := make([]string, 0, len(choices))
 	now := time.Now().UTC().Format(time.RFC3339Nano)
 	for _, choice := range choices {
-		classification := Classification{parentID, parent.Version, key, choice.Value, choice.Label}
+		classification := Classification{ParentID: parentID, ParentVersion: parent.Version, Key: key, Value: choice.Value, Label: choice.Label}
 		config, err := classifiedConfig(parent.Config, nil, classification)
 		if err != nil {
 			return nil, err
 		}
-		identity, _ := json.Marshal([]string{parentID, key, choice.Value})
-		id := fmt.Sprintf("class-%x", sha256.Sum256(identity))
+		id := classification.ID()
 		_, err = tx.ExecContext(ctx, `INSERT INTO report_template(code,name,filename,source,config,summary,original,version,created_name,created_at,updated_name,updated_at)
    SELECT $1,$2,filename,source,$3,'',original,1,$4,$5,$4,$5 FROM report_template WHERE code=$6 AND version=$7 AND is_deleted=false
    ON CONFLICT(code) DO NOTHING`, id, parent.Name+" · "+choice.Label, string(config), actor, now, parentID, version)
@@ -111,6 +123,7 @@ func (s Store) RefreshClassification(ctx context.Context, id string, version int
 		return version, nil
 	}
 	classification.ParentVersion = parent.Version
+	classification.ReleaseID = ""
 	config, err := classifiedConfig(parent.Config, child.Config, classification)
 	if err != nil {
 		return 0, err
@@ -143,11 +156,13 @@ func classifiedConfig(parent, existing json.RawMessage, classification Classific
 	if err := json.Unmarshal(filterConfig, &filters); err != nil {
 		return nil, err
 	}
-	filters.Fields = slices.DeleteFunc(filters.Fields, func(key string) bool {
-		return key == classification.Key || key == ClassificationDisplayField(classification.Key)
-	})
-	delete(filters.Defaults, classification.Key)
-	delete(filters.Defaults, ClassificationDisplayField(classification.Key))
+	delete(config, "splitFields")
+	for _, part := range classification.Parts() {
+		name := ClassificationDisplayField(part.Key)
+		filters.Fields = slices.DeleteFunc(filters.Fields, func(key string) bool { return key == part.Key || key == name })
+		delete(filters.Defaults, part.Key)
+		delete(filters.Defaults, name)
+	}
 	if filters.Fields == nil {
 		filters.Fields = []string{}
 	}
@@ -165,8 +180,91 @@ func preserveClassification(ctx context.Context, stored Template, input json.Raw
 }
 
 func ClassificationDisplayField(key string) string {
+	if key == "sku_codes" {
+		return "sku_names"
+	}
 	if strings.HasSuffix(key, "_code") {
 		return strings.TrimSuffix(key, "_code") + "_name"
 	}
 	return key
+}
+
+func (c Classification) Parts() []Condition {
+	glog.Infof(nil, "读取分类组合条件")
+	if len(c.Conditions) > 0 {
+		return c.Conditions
+	}
+	return []Condition{{c.Key, c.Value, c.Label}}
+}
+
+func (c Classification) ID() string {
+	glog.Infof(nil, "计算分类模板编号")
+	parts := slices.Clone(c.Parts())
+	slices.SortFunc(parts, func(a, b Condition) int { return strings.Compare(a.Key, b.Key) })
+	identity := []string{c.ParentID}
+	for _, part := range parts {
+		identity = append(identity, part.Key, part.Value)
+	}
+	encoded, _ := json.Marshal(identity)
+	return fmt.Sprintf("class-%x", sha256.Sum256(encoded))
+}
+
+// Resolve the complete batch in one transaction. Preview only reads existing copies.
+func (s Store) PreviewClassifications(ctx context.Context, release AutomationRelease, classes []Classification) ([]map[string]string, int, error) {
+	glog.Infof(ctx, "解析批次分类模板")
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer tx.Rollback()
+	return resolveClassifications(ctx, tx, release, classes, true)
+}
+
+type ClassificationResolver func(context.Context, AutomationRelease, []Classification) ([]map[string]string, int, error)
+
+func resolveClassifications(ctx context.Context, tx *sql.Tx, release AutomationRelease, classes []Classification, preview bool) ([]map[string]string, int, error) {
+	fixed := make([]map[string]string, len(classes))
+	created := 0
+	now := time.Now().UTC()
+	for i, c := range classes {
+		id := c.ID()
+		c.ReleaseID = release.ID
+		config, err := classifiedConfig(release.Config, nil, c)
+		if err != nil {
+			return nil, 0, err
+		}
+		if !preview {
+			result, err := tx.ExecContext(ctx, `INSERT INTO report_template(code,name,filename,source,config,summary,original,version,created_name,created_at,updated_name,updated_at)
+    SELECT $1,$2,p.filename,r.source,$3,'',r.original,1,'自动巡检',$4,'自动巡检',$4 FROM auto_release r JOIN report_template p ON p.code=r.template_code WHERE r.code=$5
+    ON CONFLICT(code) DO NOTHING`, id, release.TemplateName+" · "+c.Label, string(config), now, release.ID)
+			if err != nil {
+				return nil, 0, err
+			}
+			count, err := result.RowsAffected()
+			if err != nil {
+				return nil, 0, err
+			}
+			created += int(count)
+		}
+		var stored []byte
+		err = tx.QueryRowContext(ctx, "SELECT config FROM report_template WHERE code=$1 AND is_deleted=false", id).Scan(&stored)
+		if preview && err == sql.ErrNoRows {
+			created++
+		} else if err != nil {
+			return nil, 0, err
+		} else {
+			config = stored
+		}
+		var saved struct{ Classification Classification }
+		if err := json.Unmarshal(config, &saved); err != nil {
+			return nil, 0, err
+		}
+		classes[i].ReleaseID = saved.Classification.ReleaseID
+		classes[i].ParentVersion = saved.Classification.ParentVersion
+		fixed[i], err = c.Filters(ctx, config)
+		if err != nil {
+			return nil, 0, err
+		}
+	}
+	return fixed, created, nil
 }

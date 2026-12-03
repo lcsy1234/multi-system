@@ -59,7 +59,7 @@ func bindClassifications(group *ghttp.RouterGroup, store ledger.Store) {
 		if err != nil {
 			return nil, err
 		}
-		if err := checkClassificationBinding(parent.Config, child.Classification.Key); err != nil {
+		if err := checkClassificationBinding(parent.Config, child.Classification.Key); len(child.Classification.Conditions) == 0 && err != nil {
 			return nil, err
 		}
 		version, err := store.RefreshClassification(req.Context(), id, input.Version, input.ParentVersion, "未识别")

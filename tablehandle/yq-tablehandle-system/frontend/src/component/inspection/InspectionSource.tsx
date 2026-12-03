@@ -87,7 +87,7 @@ export default function InspectionSource({
     };
   }, [onSource]);
   const fixedFilters = useMemo(() => classification
-    ? [...inspectionFilters("不限", Object.keys(defaults ?? {}), defaults ?? {}, "").filters, {key:classification.key,value:classification.value}]
+    ? [...inspectionFilters("不限", Object.keys(defaults ?? {}), defaults ?? {}, "").filters, ...(classification.conditions ?? [classification]).map(({key,value})=>({key,value}))]
     : [], [classification, defaults]);
   const incompleteRange = period === '自定义' && !range;
   const effectivePeriod = period === '自定义' ? range ?? '不限' : period;
@@ -127,9 +127,8 @@ export default function InspectionSource({
   }, [source, effectivePeriod, incompleteRange, onSelection, filterFields, values, keyword, fixedFilters]);
   const record = result?.rows[onTake ? 0 : sample];
   const taskNameIndex = source?.fields.findIndex(field => field.key === "task_name") ?? -1;
-  const classKey = classification?.key;
-  const displayKey = classKey?.replace(/_code$/, '_name');
-  const isClassificationField = (key: string) => key === classKey || key === displayKey;
+  const parts = classification?.conditions ?? (classification ? [classification] : []);
+  const isClassificationField = (field: string) => parts.some(({key})=>field===key || field===(key==='sku_codes'?'sku_names':key.replace(/_code$/, '_name')));
   const available = (source?.fields ?? []).filter(field=>!isClassificationField(field.key));
   const unused = available.filter(field => !filterFields.includes(field.key));
   const nextField = unused.find(field => !isTimeField(field.key) && field.key !== "task_code") ?? unused[0];
@@ -212,8 +211,8 @@ export default function InspectionSource({
                 <Button htmlType="button" disabled={!templateId || !nextField} onClick={() => nextField && onFiltersChange([...filterFields, nextField.key])}>添加筛选项</Button>
               </div>
               <details><summary>查看 ADS 字段和样例值</summary>
-                <div className={styles.previewScroll}><table aria-label="ADS 字段和样例值"><thead><tr><th>字段名称</th><th>字段编码</th><th>当前结果中的样例值</th><th>筛选项</th></tr></thead>
-                  <tbody>{source.fields.map((field,index) => <tr key={field.key}><td>{field.label}</td><td><code>{field.key}</code></td>
+                <div className={styles.previewScroll}><table aria-label="ADS 字段和样例值"><thead><tr><th>序号</th><th>字段名称</th><th>字段编码</th><th>当前结果中的样例值</th><th>筛选项</th></tr></thead>
+                  <tbody>{source.fields.map((field,index) => <tr key={field.key}><td>{index + 1}</td><td>{field.label}</td><td><code>{field.key}</code></td>
                     <td>{[...new Set(result?.rows.map(row => displayValue(field.key,row.values[index] ?? '')).filter(Boolean))].slice(0,3).join('、') || '—'}</td>
                     <td><Button disabled={!templateId || isClassificationField(field.key) || filterFields.includes(field.key)} onClick={() => onFiltersChange([...filterFields,field.key])}>{isClassificationField(field.key) ? '分类条件' : filterFields.includes(field.key) ? '已添加' : '加入筛选'}</Button></td>
                   </tr>)}</tbody></table></div>
@@ -267,7 +266,7 @@ export default function InspectionSource({
                   <table aria-label="巡检字段对照">
                     <thead>
                       <tr>
-                        <th>已绑定变量</th>
+                        <th>序号</th><th>已绑定变量</th>
                         <th>当前记录值</th>
                         <th>对应模板字段</th>
                       </tr>
@@ -276,7 +275,7 @@ export default function InspectionSource({
                       {previewBindings.map(({key, field, location}, index) => {
                         const column = source.fields.findIndex(item => item.key === key);
                         return <tr key={index}>
-                          <td>{source.fields[column]?.label} <code>{key}</code></td>
+                          <td>{index + 1}</td><td>{source.fields[column]?.label} <code>{key}</code></td>
                           <td>{column < 0 ? "来源字段不存在" : displayValue(key, record?.values[column] ?? "") || "—"}</td>
                           <td>{field}（{location}）</td>
                         </tr>

@@ -234,3 +234,55 @@ func checkScheduleLifecycle(t *testing.T, store Store, restart func() Store) {
 		t.Fatalf("disabled slot was backfilled: %+v, %v", next, err)
 	}
 }
+
+func TestCrossFactoryWorkbookRequiresEntireBatchScope(t *testing.T) {
+	db, err := OpenLocal(filepath.Join(t.TempDir(), "scope.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	store := Store{db}
+	ctx := context.Background()
+	_, err = store.Save(ctx, Template{ID: "lines", Name: "按线", Config: json.RawMessage("{}")}, []byte("xlsx"), "test", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	batch, err := store.QueueManualInspection(ctx, SchedulePublication{TemplateCode: "lines", TemplateVersion: 1, WindowHours: 1, NextAt: now, Rules: json.RawMessage(`{"splitFields":["line_code"],"factories":["A","B"]}`)}, "same", "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	job, err := store.ClaimAutomationJob(ctx, now, time.Minute)
+	if err != nil || job == nil {
+		t.Fatal(err)
+	}
+	if err := store.FreezeAutomationInput(ctx, *job, FrozenAutomationInput{Fields: []string{"line_code"}, Summary: json.RawMessage("{}")}, now); err != nil {
+		t.Fatal(err)
+	}
+	job, err = store.ClaimAutomationRender(ctx, now, time.Minute)
+	if err != nil || job == nil {
+		t.Fatal(err)
+	}
+	err = store.SaveAutomationItem(ctx, *job, AutomationItem{GroupKey: "line", Factory: "A", Dimensions: []string{"1"}, Workbook: []byte("xlsx"), Tags: []AutomationItemTag{{"scope", "A"}, {"scope", "B"}}}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, scope := range [][]string{{"A"}, {"B"}} {
+		page, err := store.ListAutomationResults(ctx, scope, AutomationResultsQuery{Page: 1, Size: 20})
+		if err != nil || page.Total != 0 {
+			t.Fatalf("list %v %v", page, err)
+		}
+		if _, err := store.AuthorizedAutomationWorkbook(ctx, scope, batch.ID, "line"); !errors.Is(err, sql.ErrNoRows) {
+			t.Fatal("export", err)
+		}
+		if _, err := store.AutomationReview(ctx, scope, batch.ID, "line", 0); !errors.Is(err, sql.ErrNoRows) {
+			t.Fatal("review", err)
+		}
+		if _, err := store.ChangeAutomationReview(ctx, scope, batch.ID, "line", "test", AutomationReviewChange{Revision: 1, Confirm: true}); !errors.Is(err, sql.ErrNoRows) {
+			t.Fatal("confirm", err)
+		}
+	}
+	if _, err := store.AuthorizedAutomationWorkbook(ctx, []string{"B", "A"}, batch.ID, "line"); err != nil {
+		t.Fatal(err)
+	}
+}

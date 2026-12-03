@@ -28,14 +28,10 @@ test('通用模板按产线派生，固定筛选同时约束手动和定时取�
     await page.goto(`${base}/#online-report`);
     const templateRow = page.getByRole('row').filter({hasText:name});
     await templateRow.getByRole('button',{name:'编辑',exact:true}).click();
-    await page.getByRole('button',{name:'自动拆表项',exact:true}).click();
-    const values = page.getByRole('textbox',{name:'搜索分类值',exact:true});
-    for (const [index,line] of ['四川一线','四川二线','四川三线','四川四线'].entries()) {
-      await values.fill(line);
-      await page.getByRole('checkbox',{name:`L${index+1}（${line}）`,exact:true}).check();
-    }
-    await page.getByRole('button',{name:'派生模板',exact:true}).click();
-    await page.locator('p:visible').getByText('已派生或匹配 4 张分类模板',{exact:true}).waitFor();
+    // Legacy single-field children remain editable and usable after upgrading the template.
+    const first=await page.request.post(`${base}/api/report-templates/${id}/classifications`,{data:{version:1,key:'line_code',values:['L1','L2','L3','L4']}});
+    assert.equal(first.status(),200,await first.text());
+    await page.getByRole('button',{name:'模板列表',exact:true}).click();
     const getChildren=async()=>{
       const response=await page.request.get(`${base}/api/report-templates?parent=${id}`);
       return (await response.json()).items;

@@ -19,6 +19,7 @@ import (
 const automationFactoryField = "factory_code"
 
 type automationScheduleInput struct {
+	RequestKey      string                  `json:"requestKey"`
 	TemplateCode    string                  `json:"templateCode"`
 	TemplateVersion int                     `json:"templateVersion"`
 	ScheduleVersion int                     `json:"scheduleVersion"`
@@ -51,6 +52,23 @@ func bindAutomationSchedules(group *ghttp.RouterGroup, store ledger.Store, acces
 	group.GET("/automation/schedules/:id", automationHandler(access, true, func(req *ghttp.Request, principal automationPrincipal) (any, error) {
 		view, err := automationScheduleFor(req.Context(), store, req.GetRouter("id").String(), principal)
 		return map[string]any{"schedule": view}, err
+	}))
+	group.POST("/automation/trigger", automationHandler(access, true, func(req *ghttp.Request, principal automationPrincipal) (any, error) {
+		input, err := readAutomationInput(req)
+		if err != nil {
+			return nil, err
+		}
+		if !archiveID.MatchString(input.RequestKey) || len(input.RequestKey) > 64 {
+			return nil, apiError{400, "手动触发批次编号无效"}
+		}
+		if _, err = configureInspectionRun(req.Context(), store, principal, &input); err != nil {
+			return nil, err
+		}
+		data, err := json.Marshal(input.Rules)
+		if err != nil {
+			return nil, err
+		}
+		return store.QueueManualInspection(req.Context(), ledger.SchedulePublication{TemplateCode: input.TemplateCode, TemplateVersion: input.TemplateVersion, NextAt: time.Now(), WindowHours: input.WindowHours, Rules: data}, input.RequestKey, principal.Name)
 	}))
 	group.POST("/automation/preview", automationHandler(access, true, func(req *ghttp.Request, principal automationPrincipal) (any, error) {
 		input, err := readAutomationInput(req)
@@ -167,45 +185,13 @@ func automationScheduleFor(ctx context.Context, store ledger.Store, code string,
 }
 
 func previewAutomationSchedule(ctx context.Context, store ledger.Store, principal automationPrincipal, input *automationScheduleInput, now time.Time) (any, time.Time, error) {
-	if !principal.covers(input.Rules.Factories) {
-		return nil, time.Time{}, apiError{403, "所选工厂超出当前权限"}
-	}
-	if !archiveID.MatchString(input.TemplateCode) || input.WindowHours < 1 || len(input.Rules.Sheets) == 0 {
-		return nil, time.Time{}, apiError{400, "请选择有效模板、取数范围与动态列配置"}
+	template, err := configureInspectionRun(ctx, store, principal, input)
+	if err != nil {
+		return nil, time.Time{}, err
 	}
 	planned, err := report.NextDailySchedule(now, input.DailyTime)
 	if err != nil {
 		return nil, time.Time{}, apiError{400, err.Error()}
-	}
-	template, err := store.Template(ctx, input.TemplateCode)
-	if err != nil {
-		return nil, time.Time{}, err
-	}
-	if template.Version != input.TemplateVersion {
-		return nil, time.Time{}, ledger.Conflict
-	}
-	if template.Classification != nil {
-		filters, err := template.Classification.Filters(ctx, template.Config)
-		if err != nil {
-			return nil, time.Time{}, apiError{400, err.Error()}
-		}
-		if template.FilterStatus != "fixed" {
-			return nil, time.Time{}, apiError{400, "请先保存分类模板的固定筛选"}
-		}
-		for _, filter := range input.Rules.Filters {
-			if filter.Key == template.Classification.Key && (filter.Value != template.Classification.Value || filter.Start != "" || filter.End != "") {
-				return nil, time.Time{}, apiError{400, "固定筛选与模板分类条件冲突"}
-			}
-		}
-		input.Rules.Filters = nil
-		keys := make([]string, 0, len(filters))
-		for key := range filters {
-			keys = append(keys, key)
-		}
-		slices.Sort(keys)
-		for _, key := range keys {
-			input.Rules.Filters = append(input.Rules.Filters, inspectionFilter{Key: key, Value: filters[key]})
-		}
 	}
 	original, err := store.OriginalVersion(ctx, input.TemplateCode, input.TemplateVersion)
 	if err != nil {
@@ -217,20 +203,39 @@ func previewAutomationSchedule(ctx context.Context, store ledger.Store, principa
 	}
 	rules := input.Rules
 	run, err := prepareInspectionRun(ctx, source, inspectionRunScope{
-		timeField: rules.TimeField, hours: input.WindowHours, factoryField: rules.FactoryField,
+		discover: rules.Discover, timeField: rules.TimeField, hours: input.WindowHours, factoryField: rules.FactoryField,
 		factories: rules.Factories, splitFields: rules.SplitFields, skuField: rules.SKUField, filters: rules.Filters, keyword: rules.Keyword,
 	}, planned)
 	if err != nil {
 		return nil, time.Time{}, err
 	}
+	batch, err := prepareDiscoveredBatch(ctx, store.PreviewClassifications, ledger.AutomationRelease{TemplateCode: template.ID, TemplateVersion: template.Version, Config: template.Config}, rules, run)
+	if err != nil {
+		return nil, time.Time{}, err
+	}
 	groups := make([]automationPreviewGroup, 0, len(run.split.Groups))
 	var sample []byte
-	for _, group := range run.split.Groups {
+	for i, group := range run.split.Groups {
+		if batch != nil {
+			group.RowIndexes = batch.Groups[i].Rows
+			run.split.Groups[i] = group
+		}
 		groups = append(groups, automationPreviewGroup{Dimensions: group.Dimensions, Count: len(group.RowIndexes)})
 	}
 	if len(run.split.Groups) != 0 {
 		records := run.groupRecords(run.split.Groups[0])
-		workbook, err := writeColumnReport(bytes.NewReader(original), &columnReportRequest{Sheets: rules.Sheets, Fields: run.fields, Records: records})
+		var part *discoveredGroup
+		if batch != nil {
+			part = &batch.Groups[0]
+		}
+		layout := rules.Sheets
+		if part != nil && part.Class.ReleaseID != "" {
+			original, layout, err = inspectionReleaseLayout(ctx, store, part.Class.ReleaseID)
+			if err != nil {
+				return nil, time.Time{}, err
+			}
+		}
+		workbook, err := renderDiscoveredWorkbook(original, layout, run.fields, records, part)
 		if err != nil {
 			return nil, time.Time{}, err
 		}
@@ -238,7 +243,7 @@ func previewAutomationSchedule(ctx context.Context, store ledger.Store, principa
 	} else if err := validateEmptyAutomationLayout(original, rules.Sheets, run.fields); err != nil {
 		return nil, time.Time{}, err
 	}
-	return map[string]any{"from": run.from, "until": run.until, "matched": len(run.records), "groups": groups, "coverage": run.split.Coverage, "sample": sample}, planned, nil
+	return map[string]any{"discovery": batch.stats(), "from": run.from, "until": run.until, "matched": len(run.records), "groups": groups, "coverage": run.split.Coverage, "sample": sample}, planned, nil
 }
 
 func validateEmptyAutomationLayout(original []byte, sheets []columnReportSheet, fields []string) error {
@@ -276,4 +281,66 @@ func validateEmptyAutomationLayout(original []byte, sheets []columnReportSheet, 
 		}
 	}
 	return nil
+}
+
+func configureInspectionRun(ctx context.Context, store ledger.Store, principal automationPrincipal, input *automationScheduleInput) (ledger.Template, error) {
+	if !principal.covers(input.Rules.Factories) {
+		return ledger.Template{}, apiError{403, "所选工厂超出当前权限"}
+	}
+	if !archiveID.MatchString(input.TemplateCode) || input.WindowHours < 1 || len(input.Rules.Sheets) == 0 {
+		return ledger.Template{}, apiError{400, "请选择有效模板、取数范围与动态列配置"}
+	}
+	template, err := store.Template(ctx, input.TemplateCode)
+	if err != nil {
+		return ledger.Template{}, err
+	}
+	if template.Version != input.TemplateVersion {
+		return ledger.Template{}, ledger.Conflict
+	}
+	var config struct {
+		SplitFields  []string
+		FilterFields []string
+		Defaults     map[string]string
+	}
+	if err := json.Unmarshal(template.Config, &config); err != nil {
+		return ledger.Template{}, err
+	}
+	input.Rules.Discover = template.Classification == nil && len(config.SplitFields) > 0
+	if input.Rules.Discover {
+		input.Rules.SplitFields = config.SplitFields
+		input.Rules.SKUField = ""
+		if slices.Contains(config.SplitFields, automationSKUField) {
+			input.Rules.SKUField = automationSKUField
+		}
+		input.Rules.Filters = nil
+		for _, key := range config.FilterFields {
+			if v := config.Defaults[key]; v != "" {
+				input.Rules.Filters = append(input.Rules.Filters, inspectionFilter{Key: key, Value: v})
+			}
+		}
+	}
+	if template.Classification != nil {
+		filters, err := template.Classification.Filters(ctx, template.Config)
+		if err != nil {
+			return ledger.Template{}, apiError{400, err.Error()}
+		}
+		if template.FilterStatus != "fixed" {
+			return ledger.Template{}, apiError{400, "请先保存分类模板的固定筛选"}
+		}
+		for _, filter := range input.Rules.Filters {
+			if filter.Key == template.Classification.Key && (filter.Value != template.Classification.Value || filter.Start != "" || filter.End != "") {
+				return ledger.Template{}, apiError{400, "固定筛选与模板分类条件冲突"}
+			}
+		}
+		input.Rules.Filters = nil
+		keys := make([]string, 0, len(filters))
+		for key := range filters {
+			keys = append(keys, key)
+		}
+		slices.Sort(keys)
+		for _, key := range keys {
+			input.Rules.Filters = append(input.Rules.Filters, inspectionFilter{Key: key, Value: filters[key]})
+		}
+	}
+	return template, nil
 }

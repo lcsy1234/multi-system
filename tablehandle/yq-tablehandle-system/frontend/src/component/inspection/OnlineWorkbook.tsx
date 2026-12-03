@@ -15,16 +15,36 @@ type TemplateEditing = {
   onWidths: (sheet: string, widths: Record<number, number>) => void;
   onDeleteColumn: (sheet: string, column: string) => void;
 };
-type Props = { url?: string; file?: Blob; snapshot?: object; name: string; readonly?: boolean;readonlyTitle?:string;runId?:string;
+type Props = { url?: string; file?: Blob; snapshot?: object; name: string; readonly?: boolean;readonlyTitle?:string;runId?:string; beforeSave?: () => Promise<void>; batchBusy?: boolean; onBatchSave?: (error?: string) => void;
   onCellEdits?: (edits: WorkbookCellEdit[]) => Promise<void>; templateEditing?: TemplateEditing };
 
-export default function OnlineWorkbook({ url, file, snapshot, name, readonly = false,readonlyTitle,runId,onCellEdits,templateEditing }: Props) {
+export default function OnlineWorkbook({ url, file, snapshot, name, readonly = false,readonlyTitle,runId,beforeSave,batchBusy,onBatchSave,onCellEdits,templateEditing }: Props) {
   const request=useContext(RequestContext);
   const frame = useRef<HTMLIFrameElement>(null);
   const channel = useRef<MessagePort>();
   const [ready, setReady] = useState(false);
   const [exporting,setExporting]=useState(false);
   const [saving, setSaving] = useState(false);
+  const completeBatch = useRef(onBatchSave);
+  completeBatch.current = onBatchSave;
+  const batchRequested = !!onBatchSave;
+  const [openError, setOpenError] = useState('');
+  useEffect(() => {
+    if (!batchRequested) return;
+    if (openError) {
+      completeBatch.current?.(openError);
+      return;
+    }
+    if (!ready) {
+      const timeout = window.setTimeout(() => completeBatch.current?.('工作簿加载超时'), 30000);
+      return () => window.clearTimeout(timeout);
+    }
+    // A single save already in progress supplies the same snapshot for this batch.
+    if (!saving) {
+      setSaving(true);
+      channel.current?.postMessage('save');
+    }
+  }, [batchRequested, ready, openError, saving]);
   const saveCellEdits = useRef(onCellEdits);
   saveCellEdits.current = onCellEdits;
   const template = useRef(templateEditing);
@@ -54,21 +74,28 @@ export default function OnlineWorkbook({ url, file, snapshot, name, readonly = f
   }), [ready]);
   async function connect() {
     setReady(false);
+    setOpenError('');
     channel.current?.close();
     const { port1, port2 } = new MessageChannel(); channel.current = port1;
     try {
       const bytes = file ? await file.arrayBuffer() : url ? await (await fetch(url)).arrayBuffer() : undefined;
       if (channel.current !== port1) return;
+      let frameReady = false;
       port1.onmessage = async ({ data }) => {
         if (data.kind === 'ready') {
           if (template.current && !data.templateEditable) {
             setNotice('模板编辑器没有加载到可编辑版本，请重新打开该模板。');
             return;
           }
+          frameReady = true;
           setReady(true);
           setNotice('');
         }
-        if (data.kind === 'error') {setExporting(false);setSaving(false);setNotice(data.message);}
+        if (data.kind === 'error') {
+          if (!frameReady) setOpenError(data.message);
+          else completeBatch.current?.(data.message);
+          setExporting(false); setSaving(false); setNotice(data.message);
+        }
         if (data.kind === 'template-edits') {
           template.current?.onEdits(data.edits);
           setNotice('');
@@ -96,17 +123,18 @@ export default function OnlineWorkbook({ url, file, snapshot, name, readonly = f
         }
         if (data.kind === 'snapshot') {
           if(!runId||readonly)return;
-          try { await request(`${FETCH_URLS.runs}/${runId}/workbook`,{snapshot:data.snapshot},undefined,'put'); setNotice('在线报表已保存到报表记录。'); }
-          catch(error) { setNotice(`保存失败，请重试：${String(error)}`); }
+          try { await beforeSave?.(); await request(`${FETCH_URLS.runs}/${runId}/workbook`,{snapshot:data.snapshot},undefined,'put'); setNotice('在线报表已保存到报表记录。'); completeBatch.current?.(); }
+          catch(error) { setNotice(`保存失败，请重试：${String(error)}`); completeBatch.current?.(String(error)); }
+          finally {setSaving(false);}
         }
       };
       frame.current?.contentWindow?.postMessage({ kind: 'open-sheet', bytes, snapshot, name, readonly, cellEditsOnly: !!onCellEdits,
         templateEditing: !!template.current, activeSheet: template.current?.activeSheet }, new URL(editor).origin, [port2, ...(bytes ? [bytes] : [])]);
-    } catch { setNotice('读取工作簿失败，请重新打开。'); }
+    } catch { setOpenError('读取工作簿失败'); setNotice('读取工作簿失败，请重新打开。'); }
   }
   return <section aria-label={templateEditing ? '在线模板编辑器' : readonly ? '在线模板预览' : '在线报表编辑器'}>
-    {!readonly && !templateEditing && <Space><Button disabled={!ready} loading={saving} onClick={() => {
-      if (onCellEdits) setSaving(true);
+    {!readonly && !templateEditing && <Space><Button disabled={!ready || batchBusy} loading={saving} onClick={() => {
+      if (onCellEdits || runId) setSaving(true);
       channel.current?.postMessage('save');
     }}>保存在线报表</Button>
       {!onCellEdits && <Button disabled={!ready} loading={exporting} onClick={()=>{setExporting(true);channel.current?.postMessage('export');}}>导出 Excel</Button>}</Space>}

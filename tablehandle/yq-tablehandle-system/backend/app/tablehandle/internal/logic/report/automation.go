@@ -2,7 +2,10 @@ package report
 
 import (
 	"encoding/json"
+	"fmt"
 	"math"
+	"math/big"
+	"slices"
 	"strings"
 	"time"
 
@@ -54,14 +57,18 @@ const maxReportGroups = 12000
 const maxReportGroupMemberships = 120000
 
 func SplitFactoryReports(factoryField string, fields, factories []string, rows []map[string]string) (FactoryReportSplit, error) {
-	return splitFactoryReports(factoryField, fields, factories, "", rows)
+	return splitFactoryReports(factoryField, fields, factories, "", rows, false)
 }
 
 func SplitFactoryReportsBySKU(factoryField string, fields, factories []string, skuField string, rows []map[string]string) (FactoryReportSplit, error) {
-	return splitFactoryReports(factoryField, fields, factories, skuField, rows)
+	return splitFactoryReports(factoryField, fields, factories, skuField, rows, false)
 }
 
-func splitFactoryReports(factoryField string, fields, factories []string, skuField string, rows []map[string]string) (FactoryReportSplit, error) {
+func DiscoverInspectionCombinations(factoryField string, fields, factories []string, skuField string, rows []map[string]string) (FactoryReportSplit, error) {
+	return splitFactoryReports(factoryField, fields, factories, skuField, rows, true)
+}
+
+func splitFactoryReports(factoryField string, fields, factories []string, skuField string, rows []map[string]string, discover bool) (FactoryReportSplit, error) {
 	glog.Debug(nil, "按工厂拆分巡检报表")
 	seenFields := make(map[string]bool, len(fields))
 	for _, field := range fields {
@@ -70,7 +77,7 @@ func splitFactoryReports(factoryField string, fields, factories []string, skuFie
 		}
 		seenFields[field] = true
 	}
-	if !seenFields[factoryField] || len(factories) == 0 {
+	if len(fields) == 0 || (!discover && !seenFields[factoryField]) || len(factories) == 0 {
 		return FactoryReportSplit{}, gerror.NewCode(gcode.CodeInvalidParameter, "工厂核对需要工厂拆表字段及工厂范围")
 	}
 	result := FactoryReportSplit{Coverage: make(map[string]FactoryCoverage, len(factories))}
@@ -81,6 +88,44 @@ func splitFactoryReports(factoryField string, fields, factories []string, skuFie
 		result.Coverage[factory] = FactoryCoverage{}
 	}
 	groups := make(map[string]int)
+	if discover {
+		values := make([][]string, len(fields))
+		counts := make([]string, len(fields))
+		total := big.NewInt(1)
+		for i, field := range fields {
+			seen := map[string]bool{}
+			for _, row := range rows {
+				if _, ok := result.Coverage[row[factoryField]]; !ok {
+					continue
+				}
+				for _, part := range groupDimensions([]string{field}, skuField, row) {
+					if !seen[part[0]] {
+						seen[part[0]] = true
+						values[i] = append(values[i], part[0])
+					}
+				}
+			}
+			slices.Sort(values[i])
+			total.Mul(total, big.NewInt(int64(len(values[i]))))
+			counts[i] = fmt.Sprintf("%s=%d", field, len(values[i]))
+		}
+		if total.Cmp(big.NewInt(maxReportGroups)) > 0 {
+			return FactoryReportSplit{}, gerror.NewCodef(gcode.CodeInvalidParameter, "拆表字段 %s，预计 %s 个组合，单批上限 %d", strings.Join(counts, "、"), total.String(), maxReportGroups)
+		}
+		if total.Sign() > 0 {
+			for n := 0; n < int(total.Int64()); n++ {
+				valuesAt := make([]string, len(fields))
+				offset := n
+				for i := len(fields) - 1; i >= 0; i-- {
+					valuesAt[i] = values[i][offset%len(values[i])]
+					offset /= len(values[i])
+				}
+				encoded, _ := json.Marshal(valuesAt)
+				groups[string(encoded)] = n
+				result.Groups = append(result.Groups, FactoryReportGroup{Dimensions: valuesAt})
+			}
+		}
+	}
 	memberships := 0
 	for index, row := range rows {
 		factory := row[factoryField]
@@ -147,9 +192,7 @@ func groupDimensions(fields []string, skuField string, row map[string]string) []
 		dimensions := append([]string(nil), values...)
 		dimensions[skuIndex] = code
 		combinations = append(combinations, dimensions)
-		if len(combinations) > maxReportGroups {
-			break
-		}
+
 	}
 	return combinations
 }

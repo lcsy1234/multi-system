@@ -17,6 +17,7 @@ const inspectionLocalTime = "2006-01-02 15:04:05"
 const automationSKUField = "sku_codes"
 
 type inspectionRunScope struct {
+	discover     bool
 	timeField    string
 	hours        int
 	factoryField string
@@ -44,7 +45,11 @@ func prepareInspectionRun(ctx context.Context, source inspectionSource, scope in
 	if scope.timeField == "stat_date" || !strings.Contains(inspectionDateFields, "|"+scope.timeField+"|") {
 		return preparedInspectionRun{}, apiError{400, "来源时间字段未配置北京时间格式"}
 	}
-	if _, err := report.SplitFactoryReports(scope.factoryField, scope.splitFields, scope.factories, nil); err != nil {
+	split := report.SplitFactoryReportsBySKU
+	if scope.discover {
+		split = report.DiscoverInspectionCombinations
+	}
+	if _, err := split(scope.factoryField, scope.splitFields, scope.factories, scope.skuField, nil); err != nil {
 		return preparedInspectionRun{}, apiError{400, err.Error()}
 	}
 	from, until, err := report.ScheduledWindow(planned.In(time.FixedZone("CST", 8*60*60)), scope.hours)
@@ -88,7 +93,7 @@ func prepareInspectionRun(ctx context.Context, source inspectionSource, scope in
 	if err != nil {
 		return preparedInspectionRun{}, err
 	}
-	run.split, err = report.SplitFactoryReportsBySKU(scope.factoryField, scope.splitFields, scope.factories, scope.skuField, run.records)
+	run.split, err = split(scope.factoryField, scope.splitFields, scope.factories, scope.skuField, run.records)
 	if err != nil {
 		return preparedInspectionRun{}, apiError{422, err.Error()}
 	}
@@ -101,12 +106,28 @@ func (run preparedInspectionRun) groupRecords(group report.FactoryReportGroup) [
 	for _, index := range group.RowIndexes {
 		record := run.records[index]
 		if skuPosition >= 0 && record[run.skuField] != group.Dimensions[skuPosition] {
-			record = maps.Clone(record)
-			record[run.skuField] = group.Dimensions[skuPosition]
+			record = projectSKU(record, run.skuField, group.Dimensions[skuPosition])
 		}
 		records = append(records, record)
 	}
 	return records
+}
+
+func projectSKU(record map[string]string, field, value string) map[string]string {
+	record = maps.Clone(record)
+	codes, names := strings.Split(record[field], ","), strings.Split(record["sku_names"], ",")
+	if len(codes) == len(names) {
+		for i, code := range codes {
+			if strings.TrimSpace(code) == value {
+				record["sku_names"] = strings.TrimSpace(names[i])
+				break
+			}
+		}
+	} else {
+		record["sku_names"] = ""
+	}
+	record[field] = value
+	return record
 }
 
 type inspectionColumnResult struct {

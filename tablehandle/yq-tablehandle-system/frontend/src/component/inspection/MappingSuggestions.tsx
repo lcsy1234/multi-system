@@ -1,3 +1,4 @@
+import { rowNumberColumn } from './rowNumberColumn';
 import { useContext, useEffect, useRef, useState } from 'react';
 import { Alert, Button, Space, Table } from 'antd';
 import { RequestContext } from '../../service';
@@ -35,6 +36,7 @@ export default function MappingSuggestions({ slots, fields, onAccept }: Props) {
     {error && <Alert type="warning" message={error} />}
     {matches && !rows.length && <p role="status">未找到可靠匹配，可在草稿中手动绑定。</p>}
     {!!rows.length && <Table size="small" rowKey="address" dataSource={rows} pagination={false} columns={[
+          rowNumberColumn(),
       { title: '位置', dataIndex: 'address' }, { title: '变量', dataIndex: 'label' }, { title: '推荐字段', dataIndex: 'field' }, { title: '字段编码', dataIndex: 'key' },
     ]} />}
   </section>;

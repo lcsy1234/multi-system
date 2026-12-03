@@ -1,89 +1,78 @@
-import { useContext, useEffect, useState } from 'react';
-import { Alert, Checkbox, Input, Modal, Select, Space, Spin } from 'antd';
-import { RequestContext } from '../../service';
-import { currentSource, isTimeField, readFilterChoices, type FilterChoice, type SourceField } from '../../services/inspectionStore';
-import { deriveTemplates } from '../../services/reportLedger';
+import { useEffect, useState } from 'react';
+import { Alert, Button, Modal, Select } from 'antd';
+import { currentSource, isTimeField, type SourceField } from '../../services/inspectionStore';
+import styles from './ClassifyTemplate.module.less';
 import type { TemplateDraft } from '../../services/templateStore';
-import { classificationHeaderCells } from '../../utils/classificationDraft';
-import type { SheetView } from '../../utils/templateSheet';
 
-export default function ClassifyTemplate({ draft, sheets, onClose, onDone }: {
-  draft: TemplateDraft; sheets: SheetView[]; onClose: () => void; onDone: (count: number) => void;
+export default function ClassifyTemplate({ draft, onClose, onSave }: {
+  draft: TemplateDraft; onClose: () => void; onSave: (fields: string[]) => Promise<void>;
 }) {
-  const request = useContext(RequestContext);
   const [fields, setFields] = useState<SourceField[]>([]);
-  const [key, setKey] = useState('');
-  const [choices, setChoices] = useState<FilterChoice[]>([]);
-  const [selected, setSelected] = useState<FilterChoice[]>([]);
-  const [search, setSearch] = useState('');
+  const [selected, setSelected] = useState(draft.splitFields ?? []);
+  const [candidate, setCandidate] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
-  const [loading, setLoading] = useState(false);
-
   useEffect(() => {
     let active = true;
     void currentSource().then(source => {
       if (!active) return;
-      const eligible = source.fields.filter(field =>
-        !isTimeField(field.key) && !['sku_codes','sku_names'].includes(field.key) &&
-        !(field.key.endsWith('_name') && source.fields.some(item=>item.key===field.key.replace(/_name$/,'_code'))) &&
-        classificationHeaderCells(draft,sheets,field.key).length);
-      setFields(eligible);
-      setKey(eligible.some(field=>field.key==='line_code') ? 'line_code' : eligible[0]?.key ?? '');
-      if (!eligible.length) setError('请先绑定至少一个表头变量，例如线别绑定到产线名称。');
-    }, reason=>{if(active)setError(String(reason.message ?? reason));});
+      setFields(source.fields.filter(field => !isTimeField(field.key)));
+    }, reason => { if (active) setError(String(reason.message ?? reason)); });
     return () => { active = false; };
-  }, [draft,sheets]);
-
-  useEffect(() => {
-    if (!key) return;
-    const controller = new AbortController();
-    setLoading(true);
-    const timer = window.setTimeout(() => {
-      void readFilterChoices([key],search,controller.signal).then(result => {
-        if (!controller.signal.aborted) setChoices(result[key] ?? []);
-      }, reason => { if (!controller.signal.aborted) setError(String(reason.message ?? reason)); })
-        .finally(() => { if (!controller.signal.aborted) setLoading(false); });
-    }, search ? 200 : 0);
-    return () => { window.clearTimeout(timer); controller.abort(); };
-  }, [key,search]);
-
-  async function derive() {
-    if (!draft.version || !key || !selected.length || busy) return;
-    setBusy(true);
-    setError('');
-    try {
-      const result = await deriveTemplates(request,draft.id,draft.version,key,selected.map(item=>item.value));
-      onDone(result.ids.length);
-    } catch (reason) {
-      setError(reason instanceof Error ? reason.message : String(reason));
-    } finally {
-      setBusy(false);
-    }
+  }, []);
+  function moveField(index: number, offset: number) {
+    setSelected(previous => {
+      const next = [...previous];
+      const target = index + offset;
+      [next[index], next[target]] = [next[target], next[index]];
+      return next;
+    });
   }
-
-  return <Modal title="自动拆表项 · 派生分类模板" visible onCancel={onClose} cancelButtonProps={{disabled:busy}}
-    okText="派生模板" confirmLoading={busy} okButtonProps={{disabled: !key || !selected.length}} onOk={()=>void derive()}>
-    <Space direction="vertical" style={{width:'100%'}}>
-      {error && <Alert message={error} type="error" />}
-      <Select aria-label="拆分字段" placeholder="选择拆分字段" value={key || undefined} disabled={busy}
-        style={{width:'100%'}} dropdownStyle={{zIndex:1500}} options={fields.map(field=>({value:field.key,label:field.label}))}
-        onChange={value=>{setKey(value);setSearch('');setSelected([]);setChoices([]);setError('');}} />
-      <Input aria-label="搜索分类值" placeholder="按编码或名称搜索分类值" value={search}
-        disabled={!key || busy} onChange={event=>setSearch(event.target.value)} />
-      <div role="group" aria-label="分类值" style={{maxHeight:240,overflowY:'auto'}}>
-        <Spin spinning={loading}>
-          <Space direction="vertical">
-            {[...new Map([...selected,...choices].map(item=>[item.value,item])).values()].map(item=>
-              <Checkbox key={item.value} checked={selected.some(choice=>choice.value===item.value)}
-                disabled={busy || (selected.length>=100 && !selected.some(choice=>choice.value===item.value))}
-                onChange={event=>setSelected(previous=>event.target.checked ? [...previous,item] : previous.filter(choice=>choice.value!==item.value))}>
-                {item.label}
-              </Checkbox>)}
-            {!choices.length && !selected.length && !loading && <span>没有匹配的分类值</span>}
-          </Space>
-        </Spin>
-      </div>
-    </Space>
+  async function save() {
+    setBusy(true);
+    try { await onSave(selected); }
+    catch (reason) { setError(reason instanceof Error ? reason.message : String(reason)); }
+    finally { setBusy(false); }
+  }
+  return <Modal title="自动拆表项" visible onCancel={onClose} okText="保存拆表字段" confirmLoading={busy}
+    okButtonProps={{disabled: !fields.length || !!candidate}} onOk={() => void save()}>
+    {error && <Alert message={error} type="error" />}
+    <label className={styles.label} htmlFor="inspection-split-field">拆表字段</label>
+    <div className={styles.controls}>
+      <Select<string> id="inspection-split-field" aria-label="拆表字段" showSearch allowClear
+        className={styles.field} value={candidate || undefined} disabled={busy || !fields.length}
+        placeholder="搜索字段名称或编码" notFoundContent="没有匹配的拆表字段"
+        getPopupContainer={trigger => trigger.parentElement!} dropdownStyle={{zIndex:1500}}
+        onChange={key => setCandidate(key ?? '')}
+        optionFilterProp="label"
+        options={fields.filter(field => !selected.includes(field.key)).map(field => ({
+          value: field.key,
+          label: field.label + (field.key === 'sku_codes' ? '（品项）' : '') + ' · ' + field.key,
+        }))}/>
+      <Button disabled={busy || !candidate} onClick={() => {
+        setSelected(previous => [...previous, candidate]);
+        setCandidate('');
+      }}>添加筛选项</Button>
+    </div>
+    <div className={styles.subheading}>已添加字段 · {selected.length}</div>
+    {selected.length ? <ol className={styles.selection} aria-label="已添加的拆表字段">
+      {selected.map((key, index) => {
+        const name = fields.find(field => field.key === key)?.label ?? key;
+        return <li key={key}>
+          <div className={styles.row}>
+            <div className={styles.fieldName}><strong>{name}</strong><code>{key}</code></div>
+            <div className={styles.actions}>
+              <Button size="small" type="text" disabled={busy || index === 0} aria-label={'上移' + name}
+                onClick={() => moveField(index, -1)}>上移</Button>
+              <Button size="small" type="text" disabled={busy || index === selected.length - 1} aria-label={'下移' + name}
+                onClick={() => moveField(index, 1)}>下移</Button>
+              <Button size="small" type="text" disabled={busy} aria-label={'移除' + name}
+                onClick={() => setSelected(previous => previous.filter(field => field !== key))}>移除</Button>
+            </div>
+          </div>
+        </li>;
+      })}
+    </ol> : <p className={styles.empty}>尚未添加拆表字段</p>}
+    <p className={styles.hint}>{candidate ? '点击「添加筛选项」将选中的字段加入列表。' : '执行时自动查找分类值，按列表中的字段顺序拆表。'}</p>
   </Modal>;
 }

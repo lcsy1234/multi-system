@@ -81,7 +81,7 @@ const splitRuleSQL = `(SELECT r.rules->'splitFields' FROM auto_schedule s JOIN a
  WHERE s.template_code=report_template.code AND s.is_deleted=false AND r.is_deleted=false)`
 
 func (s Store) templateCols() string {
-	return `code,name,filename,source,version,summary,created_name,created_at,updated_name,updated_at,imported_at,importer,` + s.filterStatusSQL() + "," + splitRuleSQL + ",config->'fieldLabels',config->'classification'"
+	return `code,name,filename,source,version,summary,created_name,created_at,updated_name,updated_at,imported_at,importer,` + s.filterStatusSQL() + ",COALESCE(config->'splitFields'," + splitRuleSQL + "),config->'fieldLabels',config->'classification'"
 }
 
 const runCols = `code,name,template_code,template_name,template_version,source,filters,take_count,filled,created_at,workbook IS NOT NULL`
@@ -185,6 +185,10 @@ func (s Store) List(ctx context.Context, runs bool, q Query) (Page, error) {
 	if err = tx.QueryRowContext(ctx, "SELECT COUNT(*) FROM "+table+where, args...).Scan(&page.Total); err != nil {
 		return page, err
 	}
+	if !runs && q.Name != "" {
+		args = append(args, q.Name)
+		order = fmt.Sprintf("CASE WHEN lower(name)=lower($%d) THEN 0 WHEN config->'classification'->>'parentId' IS NULL THEN 1 ELSE 2 END,", len(args)) + order
+	}
 	rows, err := tx.QueryContext(ctx, "SELECT "+cols+" FROM "+table+where+" ORDER BY "+order+" DESC,code DESC"+fmt.Sprintf(" LIMIT %d OFFSET %d", q.Size, (q.Page-1)*q.Size), args...)
 	if err != nil {
 		return page, err
@@ -210,6 +214,17 @@ func (s Store) Template(ctx context.Context, id string) (Template, error) {
 }
 func (s Store) Save(ctx context.Context, item Template, original []byte, actor string, create bool) (int, error) {
 	glog.Infof(ctx, "report ledger Save")
+	var split struct{ SplitFields []string }
+	if err := json.Unmarshal(item.Config, &split); err != nil {
+		return 0, InvalidClassification
+	}
+	seen := map[string]bool{}
+	for _, key := range split.SplitFields {
+		if strings.TrimSpace(key) == "" || seen[key] {
+			return 0, InvalidClassification
+		}
+		seen[key] = true
+	}
 	now := time.Now().UTC().Format(time.RFC3339Nano)
 	if create {
 		var config map[string]json.RawMessage

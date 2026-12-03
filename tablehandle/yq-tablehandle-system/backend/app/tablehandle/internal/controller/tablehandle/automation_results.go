@@ -2,6 +2,7 @@ package tablehandle
 
 import (
 	"database/sql"
+	"encoding/json"
 	"slices"
 	"strconv"
 	"strings"
@@ -83,7 +84,7 @@ func automationResultRows(req *ghttp.Request, store ledger.Store, principal auto
 		return nil, err
 	}
 	factoryIndex := slices.Index(item.SplitFields, automationFactoryField)
-	if factoryIndex < 0 || len(item.SplitFields) != len(item.Dimensions) || item.Dimensions[factoryIndex] != item.Factory {
+	if !strings.HasPrefix(item.GroupKey, "class-") && (factoryIndex < 0 || len(item.SplitFields) != len(item.Dimensions) || item.Dimensions[factoryIndex] != item.Factory) {
 		return nil, sql.ErrNoRows
 	}
 	page, err := automationPage(req.URL.Query().Get("page"))
@@ -98,6 +99,21 @@ func automationResultRows(req *ghttp.Request, store ledger.Store, principal auto
 	skip := (page - 1) * size
 	total := 0
 	rows := make([]map[string]string, 0, size)
+	if strings.HasPrefix(item.GroupKey, "class-") {
+		var groups []discoveredGroup
+		if err := json.Unmarshal(input.Groups, &groups); err != nil {
+			return nil, err
+		}
+		for _, g := range groups {
+			if g.Class.ID() == item.GroupKey {
+				for _, idx := range g.Rows[min(skip, len(g.Rows)):min(skip+size, len(g.Rows))] {
+					rows = append(rows, input.Records[idx])
+				}
+				return map[string]any{"fields": input.Fields, "rows": rows, "total": len(g.Rows)}, nil
+			}
+		}
+		return nil, sql.ErrNoRows
+	}
 	for _, record := range input.Records {
 		match := true
 		for index, field := range item.SplitFields {

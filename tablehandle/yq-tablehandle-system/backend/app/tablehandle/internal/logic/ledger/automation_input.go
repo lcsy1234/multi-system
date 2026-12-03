@@ -13,27 +13,44 @@ import (
 )
 
 type FrozenAutomationInput struct {
+	Groups  json.RawMessage     `json:"groups,omitempty"`
 	Fields  []string            `json:"fields"`
 	Records []map[string]string `json:"-"`
 	Summary json.RawMessage     `json:"summary"`
 }
 
-func (s Store) FailAutomationCapture(ctx context.Context, job AutomationJob, now time.Time) error {
+func (s Store) FailAutomationCapture(ctx context.Context, job AutomationJob, now time.Time, reason ...string) error {
 	glog.Infof(ctx, "记录自动巡检取数失败")
-	return requireScheduleChange(s.DB.ExecContext(ctx, `UPDATE auto_job SET state=$1,lease_until=NULL,version=version+1,updated_at=CURRENT_TIMESTAMP
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	err = requireScheduleChange(tx.ExecContext(ctx, `UPDATE auto_job SET state=$1,lease_until=NULL,version=version+1,updated_at=CURRENT_TIMESTAMP
 		WHERE code=$2 AND fence=$3 AND state=$4 AND lease_until > $5 AND is_deleted=false`,
 		consts.ReportJobSourceFailed, job.ID, job.Fence, consts.ReportJobReading, now.UTC()))
+	if err != nil {
+		return err
+	}
+	if len(reason) > 0 {
+		payload, err := json.Marshal(map[string]any{"summary": map[string]string{"error": reason[0]}})
+		if err != nil {
+			return err
+		}
+		_, err = tx.ExecContext(ctx, `INSERT INTO auto_input(job_code,seq,payload) VALUES($1,0,$2) ON CONFLICT(job_code,seq) DO UPDATE SET payload=excluded.payload`, job.ID, string(payload))
+		if err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
 }
 
 func (s Store) FreezeAutomationInput(ctx context.Context, job AutomationJob, input FrozenAutomationInput, now time.Time) error {
 	glog.Infof(ctx, "冻结自动巡检报表来源")
-	if len(input.Fields) == 0 || !ValidObject(input.Summary) {
-		return gerror.NewCode(gcode.CodeInvalidParameter, "来源快照缺少字段或覆盖摘要")
-	}
-	meta, err := json.Marshal(input)
-	if err != nil {
-		return err
-	}
+	return s.FreezeClassifications(ctx, job, now, func(ClassificationResolver) (FrozenAutomationInput, error) { return input, nil })
+}
+func (s Store) FreezeClassifications(ctx context.Context, job AutomationJob, now time.Time, build func(ClassificationResolver) (FrozenAutomationInput, error)) error {
+	glog.Infof(ctx, "冻结分类模板和批次快照")
 	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -45,7 +62,20 @@ func (s Store) FreezeAutomationInput(ctx context.Context, job AutomationJob, inp
 	if err = requireScheduleChange(result, err); err != nil {
 		return err
 	}
-	write, err := tx.PrepareContext(ctx, `INSERT INTO auto_input(job_code,seq,payload) VALUES($1,$2,$3)`)
+	input, err := build(func(ctx context.Context, release AutomationRelease, classes []Classification) ([]map[string]string, int, error) {
+		return resolveClassifications(ctx, tx, release, classes, false)
+	})
+	if err != nil {
+		return err
+	}
+	if len(input.Fields) == 0 || !ValidObject(input.Summary) {
+		return gerror.NewCode(gcode.CodeInvalidParameter, "来源快照缺少字段或覆盖摘要")
+	}
+	meta, err := json.Marshal(input)
+	if err != nil {
+		return err
+	}
+	write, err := tx.PrepareContext(ctx, `INSERT INTO auto_input(job_code,seq,payload) VALUES($1,$2,$3) ON CONFLICT(job_code,seq) DO UPDATE SET payload=excluded.payload`)
 	if err != nil {
 		return err
 	}
@@ -99,7 +129,7 @@ func (s Store) AutomationInput(ctx context.Context, jobID string) (FrozenAutomat
 	if err := rows.Err(); err != nil {
 		return FrozenAutomationInput{}, err
 	}
-	if expected == 0 {
+	if expected == 0 || len(input.Fields) == 0 {
 		return FrozenAutomationInput{}, sql.ErrNoRows
 	}
 	return input, nil

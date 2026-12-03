@@ -1,4 +1,4 @@
-import { useContext, useEffect, useState } from 'react';
+import { useContext, useEffect, useRef, useState } from 'react';
 import { Alert, Button, Form, Input, InputNumber, Select, Space, Tabs, Tag } from 'antd';
 import { FETCH_URLS } from '../../config.url.tablehandle';
 import { RequestContext } from '../../service';
@@ -8,6 +8,7 @@ import type { SourceMeta } from '../../services/inspectionStore';
 import { openSheets } from '../../utils/templateSheet';
 import { automationSheets, type RuleSheet } from '../../utils/automationSheets';
 import AutomationResults from './AutomationResults';
+import { DiscoverySummary, type Discovery } from './DiscoverySummary';
 import AutomationJobs from './AutomationJobs';
 
 const base = FETCH_URLS.automation;
@@ -16,6 +17,7 @@ type Principal = { name: string; manage: boolean; factories: string[] };
 type Rules = { timeField: string; factories: string[]; splitFields: string[]; sheets: RuleSheet[]; filters: { key: string; value: string }[] };
 type Schedule = { enabled: boolean; scheduleVersion: number; nextAt: string; dailyTime: string; windowHours: number; rules: Rules };
 type Preview = {
+ discovery?: Discovery;
   from: string;
   until: string;
   matched: number;
@@ -26,9 +28,10 @@ type Preview = {
 
 const dateTime = (value: string) => new Date(value).toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai', hour12: false });
 
-export default function AutomationSchedule() {
+export default function AutomationSchedule({ resultsOnly = false }: {resultsOnly?:boolean}) {
   const request = useContext(RequestContext);
   const [actor, setActor] = useState<Principal>();
+  const [templateSearch,setTemplateSearch]=useState('');
   const [templates, setTemplates] = useState<ArchivePage['items']>([]);
   const [source, setSource] = useState<SourceMeta>();
   const [template, setTemplate] = useState<TemplateDraft>();
@@ -42,16 +45,25 @@ export default function AutomationSchedule() {
     return () => { active = false; };
   }, [request]);
   useEffect(() => {
-    if (!actor?.manage) return;
+    if (!actor?.manage || resultsOnly) return;
     let active = true;
-    void Promise.all([
-      request<ArchivePage>(`${FETCH_URLS.templates}?page=1&pageSize=100`),
-      request<SourceMeta>('/api/inspections/meta', {}),
-    ]).then(([page, source]) => {
-      if (active) { setTemplates(page.items); setSource(source); }
+    void request<SourceMeta>('/api/inspections/meta', {}).then(meta => {
+      if (active) setSource(meta);
     }, reason => { if (active) setError(String(reason.message ?? reason)); });
     return () => { active = false; };
-  }, [actor, request]);
+  }, [actor, request, resultsOnly]);
+
+  useEffect(() => {
+    if (!actor?.manage || resultsOnly) return;
+    let active = true;
+    const timer=window.setTimeout(()=>{
+      const params=new URLSearchParams({page:'1', pageSize:'100', name:templateSearch});
+      void request<ArchivePage>(FETCH_URLS.templates+'?'+params).then(page=>{
+        if(active) setTemplates(page.items);
+      }, reason=>{if(active) setError(String(reason.message ?? reason));});
+    },templateSearch ? 150 : 0);
+    return ()=>{active=false;window.clearTimeout(timer);};
+  },[actor,request,resultsOnly,templateSearch]);
 
   async function chooseTemplate(id: string) {
     setBusy(true);
@@ -72,8 +84,8 @@ export default function AutomationSchedule() {
     }
   }
 
-  return <section className="desk-panel" aria-label="自动巡检计划">
-    <h2>自动巡检计划</h2>
+  return <section className="desk-panel" aria-label={resultsOnly ? "拆表报表记录" : "自动巡检计划"}>
+    <h2>{resultsOnly ? "拆表报表记录" : "自动巡检计划"}</h2>
     {error && <Alert type="error" showIcon message={error} />}
     {!actor ? <Form layout="vertical" onFinish={({ token }) => {
       setError('');
@@ -86,10 +98,10 @@ export default function AutomationSchedule() {
       <Button type="primary" htmlType="submit" loading={busy}>登录自动巡检</Button>
     </Form> : <>
       <p>{actor.name} · 授权工厂 {actor.factories.join('、')}</p>
-      {actor.manage ? <Tabs items={[{ key: 'schedule', label: '计划配置', children: <>
+      {actor.manage && !resultsOnly ? <Tabs items={[{ key: 'schedule', label: '计划配置', children: <>
         {source && <p aria-label="固定巡检数据源">数据源 <code>{source.id}</code>，由系统统一接入。</p>}
         <Form layout="vertical"><Form.Item label="选择已保存模板">
-          <Select aria-label="选择已保存模板" showSearch optionFilterProp="label" disabled={busy} onChange={(id: string) => void chooseTemplate(id)}
+          <Select aria-label="选择已保存模板" showSearch onSearch={setTemplateSearch} optionFilterProp="label" disabled={busy} onChange={(id: string) => void chooseTemplate(id)}
             options={templates.filter(row=>!row.classification||row.filterStatus==='fixed').map(row => ({ value: row.id, label: `${row.name}${row.classification ? `（${row.classification.value}）` : ''} · V${row.version}` }))} />
         </Form.Item></Form>
         {template && source && <PlanForm key={template.id} actor={actor} draft={template} fields={source.fields} sheets={sheets} initial={schedule} />}
@@ -117,17 +129,23 @@ function PlanForm({ actor, draft, fields, sheets, initial }: {
     const value = draft.defaults?.[key];
     return value && (draft.classification || key !== timeField) ? [{key,value}] : [];
   });
-  if (draft.classification) filters.push({key:draft.classification.key,value:draft.classification.value});
+  if (draft.classification) filters.push(...(draft.classification.conditions ?? [draft.classification]).map(({key,value})=>({key,value})));
   const path = `${base}/schedules/${encodeURIComponent(draft.id)}`;
   const ready = Boolean(draft.version && sheets.length && dailyTime && windowHours && factories.length && timeField);
-  async function act(action: 'preview' | 'publish' | 'disable') {
+  const requestKey = useRef('');
+  const [manualJob,setManualJob] = useState('');
+  async function act(action: 'trigger' | 'preview'  | 'publish' | 'disable') {
     setBusy(true);
     setError('');
     try {
-      const rules = { timeField, factories, splitFields: [factoryField, ...splitFields], sheets, filters };
+      const rules = { timeField, factories, splitFields: draft.splitFields?.length ? draft.splitFields : [factoryField, ...splitFields], sheets, filters };
       const input = { templateCode: draft.id, templateVersion: draft.version, scheduleVersion: schedule?.scheduleVersion ?? 0,
         dailyTime, windowHours, enabled: action !== 'disable', rules };
-      if (action === 'preview') {
+      if (action === 'trigger') {
+        requestKey.current ||= crypto.randomUUID();
+        const job=await request<{id:string}>(base+'/trigger',{...input,requestKey:requestKey.current});
+        requestKey.current='';setManualJob(job.id);
+      } else if (action === 'preview') {
         setPreview(await request<Preview>(`${base}/preview`, input));
       } else {
         await request(path, input, undefined, 'put');
@@ -154,25 +172,27 @@ function PlanForm({ actor, draft, fields, sheets, initial }: {
       </Space>
       <Form.Item label="覆盖工厂"><Select aria-label="覆盖工厂" mode="multiple" value={factories}
         options={actor.factories.map(value => ({ value, label: value }))} onChange={values => { setFactories(values); setPreview(undefined); }} /></Form.Item>
-      <Form.Item label="附加拆表字段" extra="每张结果表固定属于一家工厂。可加选品项、产线等字段。">
+      {draft.splitFields?.length ? <p>拆表字段：{draft.splitFields.map(key=>draft.fieldLabels?.[key] ?? key).join(' / ')}</p> : <Form.Item label="附加拆表字段" extra="每张结果表固定属于一家工厂。可加选品项、产线等字段。">
         <Select aria-label="附加拆表字段" mode="multiple" showSearch optionFilterProp="label" value={splitFields}
           options={fields.filter(field => field.key !== factoryField && field.key !== 'sku_names')
             .map(field => ({ value: field.key, label: field.key === 'sku_codes' ? '产品 SKU 编码（每个品项分别出表）' : field.label }))}
-          onChange={values => { setSplitFields(values); setPreview(undefined); }} /></Form.Item>
+          onChange={values => { setSplitFields(values); setPreview(undefined); }} /></Form.Item>}
       <p>模板默认筛选：{filters.length ? filters.map(item => `${draft.fieldLabels?.[item.key] ?? item.key} = ${item.value}`).join('、') : '未设置'}</p>
       <Space wrap>
         <Button loading={busy} disabled={!ready} onClick={() => void act('preview')}>预览下一次取数</Button>
+        <Button disabled={!ready || busy} onClick={()=>void act('trigger')}>立即触发</Button>
         <Button type="primary" aria-label="发布并启用" loading={busy} disabled={!ready || busy} onClick={() => void act('publish')}>发布并启用</Button>
         {schedule?.enabled && <Button loading={busy} onClick={() => void act('disable')}>停用计划</Button>}
       </Space>
     </Form>
+    {manualJob && <p role="status">手动批次已登记 {manualJob}</p>}
     {schedule && <p role="status"><Tag color={schedule.enabled ? 'green' : 'default'}>{schedule.enabled ? '已启用' : '已停用'}</Tag>
       计划版本 {schedule.scheduleVersion}{schedule.enabled && ` · 下次 ${dateTime(schedule.nextAt)}`}</p>}
-    {preview && <section aria-label="自动取数预览"><h3>取数预览</h3>
+    {preview && <section aria-label="自动取数预览"><h3>取数预览</h3>{preview.discovery && <DiscoverySummary data={preview.discovery}/>}
       <p>{dateTime(preview.from)} 至 {dateTime(preview.until)}（不含结束时刻） · {preview.matched} 条记录 · {preview.groups.length} 张结果表</p>
-      <ul>{preview.groups.map(group => <li key={JSON.stringify(group.dimensions)}>{group.dimensions.join(' / ')} · {group.count} 条</li>)}</ul>
-      <ul>{Object.entries(preview.coverage).map(([factory, coverage]) => <li key={factory}>{factory} · {coverage.Matched === 0
-        ? '无匹配数据，待核实' : `命中 ${coverage.Matched}，入表 ${coverage.Included}，异常 ${coverage.Invalid}`}</li>)}</ul>
+      <ol>{preview.groups.map(group => <li key={JSON.stringify(group.dimensions)}>{group.dimensions.join(' / ')} · {group.count} 条</li>)}</ol>
+      <ol>{Object.entries(preview.coverage).map(([factory, coverage]) => <li key={factory}>{factory} · {coverage.Matched === 0
+        ? '无匹配数据，待核实' : `命中 ${coverage.Matched}，入表 ${coverage.Included}，异常 ${coverage.Invalid}`}</li>)}</ol>
       {preview.sample && <Button href={`data:application/vnd.openxmlformats-officedocument.spreadsheetml.sheet;base64,${preview.sample}`} download="巡检预览.xlsx">下载样表</Button>}
     </section>}
   </>;
