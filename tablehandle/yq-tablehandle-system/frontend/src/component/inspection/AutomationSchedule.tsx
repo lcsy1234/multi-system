@@ -90,7 +90,7 @@ export default function AutomationSchedule() {
         {source && <p aria-label="固定巡检数据源">数据源 <code>{source.id}</code>，由系统统一接入。</p>}
         <Form layout="vertical"><Form.Item label="选择已保存模板">
           <Select aria-label="选择已保存模板" showSearch optionFilterProp="label" disabled={busy} onChange={(id: string) => void chooseTemplate(id)}
-            options={templates.map(row => ({ value: row.id, label: `${row.name} · V${row.version}` }))} />
+            options={templates.filter(row=>!row.classification||row.filterStatus==='fixed').map(row => ({ value: row.id, label: `${row.name}${row.classification ? `（${row.classification.value}）` : ''} · V${row.version}` }))} />
         </Form.Item></Form>
         {template && source && <PlanForm key={template.id} actor={actor} draft={template} fields={source.fields} sheets={sheets} initial={schedule} />}
         {template && <AutomationJobs key={template.id} templateId={template.id} />}
@@ -113,7 +113,11 @@ function PlanForm({ actor, draft, fields, sheets, initial }: {
   const [preview, setPreview] = useState<Preview>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const filters = Object.entries(draft.defaults ?? {}).filter(([key, value]) => value && key !== timeField).map(([key, value]) => ({ key, value }));
+  const filters = (draft.filterFields ?? []).flatMap(key => {
+    const value = draft.defaults?.[key];
+    return value && (draft.classification || key !== timeField) ? [{key,value}] : [];
+  });
+  if (draft.classification) filters.push({key:draft.classification.key,value:draft.classification.value});
   const path = `${base}/schedules/${encodeURIComponent(draft.id)}`;
   const ready = Boolean(draft.version && sheets.length && dailyTime && windowHours && factories.length && timeField);
   async function act(action: 'preview' | 'publish' | 'disable') {

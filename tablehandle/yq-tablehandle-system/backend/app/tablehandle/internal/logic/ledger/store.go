@@ -14,6 +14,8 @@ import (
 
 type Store struct{ DB *sql.DB }
 
+var InvalidClassification = errors.New("分类模板配置无效")
+
 var Conflict = errors.New("记录已变更，请刷新后重试")
 
 type SplitField struct {
@@ -22,22 +24,23 @@ type SplitField struct {
 }
 
 type Template struct {
-	FilterStatus string          `json:"filterStatus"`
-	SplitFields  []SplitField    `json:"splitFields"`
-	ID           string          `json:"id"`
-	Name         string          `json:"name"`
-	Filename     string          `json:"filename"`
-	Source       string          `json:"source"`
-	Version      int             `json:"version"`
-	Config       json.RawMessage `json:"config,omitempty"`
-	Summary      string          `json:"summary"`
-	Creator      string          `json:"creator"`
-	Created      string          `json:"created"`
-	Updated      string          `json:"updated"`
-	Updater      string          `json:"updater"`
-	Imported     string          `json:"imported,omitempty"`
-	Importer     string          `json:"importer,omitempty"`
-	Legacy       bool            `json:"legacy,omitempty"`
+	Classification *Classification `json:"classification,omitempty"`
+	FilterStatus   string          `json:"filterStatus"`
+	SplitFields    []SplitField    `json:"splitFields"`
+	ID             string          `json:"id"`
+	Name           string          `json:"name"`
+	Filename       string          `json:"filename"`
+	Source         string          `json:"source"`
+	Version        int             `json:"version"`
+	Config         json.RawMessage `json:"config,omitempty"`
+	Summary        string          `json:"summary"`
+	Creator        string          `json:"creator"`
+	Created        string          `json:"created"`
+	Updated        string          `json:"updated"`
+	Updater        string          `json:"updater"`
+	Imported       string          `json:"imported,omitempty"`
+	Importer       string          `json:"importer,omitempty"`
+	Legacy         bool            `json:"legacy,omitempty"`
 }
 type Run struct {
 	ID           string          `json:"id"`
@@ -53,8 +56,8 @@ type Run struct {
 	Saved        bool            `json:"saved"`
 }
 type Query struct {
-	Name, Source, Creator, Template, Start, End, FilterStatus string
-	Page, Size                                                int
+	Name, Source, Creator, Template, Start, End, FilterStatus, Parent, Factory, Line, Rule string
+	Page, Size                                                                             int
 }
 type Page struct {
 	Items []any `json:"items"`
@@ -78,7 +81,7 @@ const splitRuleSQL = `(SELECT r.rules->'splitFields' FROM auto_schedule s JOIN a
  WHERE s.template_code=report_template.code AND s.is_deleted=false AND r.is_deleted=false)`
 
 func (s Store) templateCols() string {
-	return `code,name,filename,source,version,summary,created_name,created_at,updated_name,updated_at,imported_at,importer,` + s.filterStatusSQL() + "," + splitRuleSQL + ",config->'fieldLabels'"
+	return `code,name,filename,source,version,summary,created_name,created_at,updated_name,updated_at,imported_at,importer,` + s.filterStatusSQL() + "," + splitRuleSQL + ",config->'fieldLabels',config->'classification'"
 }
 
 const runCols = `code,name,template_code,template_name,template_version,source,filters,take_count,filled,created_at,workbook IS NOT NULL`
@@ -88,8 +91,8 @@ type scanner interface{ Scan(...any) error }
 func templateRow(row scanner, detail bool) (Template, error) {
 	var item Template
 	var created, imported, importer sql.NullString
-	var splitKeys, labels sql.NullString
-	args := []any{&item.ID, &item.Name, &item.Filename, &item.Source, &item.Version, &item.Summary, &item.Creator, &created, &item.Updater, &item.Updated, &imported, &importer, &item.FilterStatus, &splitKeys, &labels}
+	var splitKeys, labels, classification sql.NullString
+	args := []any{&item.ID, &item.Name, &item.Filename, &item.Source, &item.Version, &item.Summary, &item.Creator, &created, &item.Updater, &item.Updated, &imported, &importer, &item.FilterStatus, &splitKeys, &labels, &classification}
 	var config string
 	if detail {
 		args = append(args, &config)
@@ -121,6 +124,11 @@ func templateRow(row scanner, detail bool) (Template, error) {
 	item.Imported = imported.String
 	item.Importer = importer.String
 	item.Config = json.RawMessage(config)
+	if classification.Valid && classification.String != "null" {
+		if err := json.Unmarshal([]byte(classification.String), &item.Classification); err != nil {
+			return item, err
+		}
+	}
 	return item, nil
 }
 func runRow(row scanner) (Run, error) {
@@ -148,8 +156,22 @@ func (s Store) List(ctx context.Context, runs bool, q Query) (Page, error) {
 	add("LOWER(name) LIKE LOWER('%%' || $%d || '%%')", q.Name)
 	if runs {
 		add("LOWER(template_name) LIKE LOWER('%%' || $%d || '%%')", q.Template)
+		codeMatch := func(tag string) string {
+			if _, local := s.DB.Driver().(*sqlite3.SQLiteDriver); local {
+				return "EXISTS (SELECT 1 FROM json_each(filters,'$." + tag + "') WHERE value=$%d)"
+			}
+			return "EXISTS (SELECT 1 FROM jsonb_array_elements_text(filters->'" + tag + "') WHERE value=$%d)"
+		}
+		add(codeMatch("factories"), q.Factory)
+		add(codeMatch("lines"), q.Line)
+		if _, local := s.DB.Driver().(*sqlite3.SQLiteDriver); local {
+			add("instr(lower(CAST(filters AS TEXT)),lower($%d))>0", q.Rule)
+		} else {
+			add("strpos(lower(CAST(filters AS TEXT)),lower($%d))>0", q.Rule)
+		}
 	} else {
 		add(s.filterStatusSQL()+" = $%d", q.FilterStatus)
+		add("config->'classification'->>'parentId' = $%d", q.Parent)
 		add("LOWER(source) LIKE LOWER('%%' || $%d || '%%')", q.Source)
 		add("LOWER(created_name) LIKE LOWER('%%' || $%d || '%%')", q.Creator)
 	}
@@ -190,6 +212,10 @@ func (s Store) Save(ctx context.Context, item Template, original []byte, actor s
 	glog.Infof(ctx, "report ledger Save")
 	now := time.Now().UTC().Format(time.RFC3339Nano)
 	if create {
+		var config map[string]json.RawMessage
+		if err := json.Unmarshal(item.Config, &config); err != nil || config["classification"] != nil {
+			return 0, InvalidClassification
+		}
 		var created, imported, importer any = now, nil, nil
 		creator := actor
 		if item.Legacy {
@@ -213,6 +239,19 @@ func (s Store) Save(ctx context.Context, item Template, original []byte, actor s
 			return 0, Conflict
 		}
 		return 1, err
+	}
+	stored, err := s.Template(ctx, item.ID)
+	if err != nil {
+		return 0, err
+	}
+	if stored.Version != item.Version {
+		return 0, Conflict
+	}
+	if stored.Classification != nil {
+		item.Config, err = preserveClassification(ctx, stored, item.Config)
+		if err != nil {
+			return 0, fmt.Errorf("%w: %v", InvalidClassification, err)
+		}
 	}
 	res, err := s.DB.ExecContext(ctx, `UPDATE report_template SET name=$1,source=$2,config=$3,summary=$4,updated_name=$5,updated_at=$6,version=version+1 WHERE is_deleted=false AND code=$7 AND version=$8`, item.Name, item.Source, string(item.Config), item.Summary, actor, now, item.ID, item.Version)
 	if err != nil {
@@ -242,9 +281,7 @@ func (s Store) Run(ctx context.Context, id string) (Run, error) {
 }
 func (s Store) Original(ctx context.Context, id string) ([]byte, error) {
 	glog.Infof(ctx, "report ledger Original")
-	var data []byte
-	err := s.DB.QueryRowContext(ctx, "SELECT original FROM report_template WHERE is_deleted=false AND code=$1", id).Scan(&data)
-	return data, err
+	return s.OriginalVersion(ctx, id, 0)
 }
 func (s Store) Snapshot(ctx context.Context, id string) (json.RawMessage, error) {
 	glog.Infof(ctx, "report ledger Snapshot")
@@ -266,4 +303,14 @@ func (s Store) SaveSnapshot(ctx context.Context, id string, data json.RawMessage
 }
 func ValidObject(data json.RawMessage) bool {
 	return strings.HasPrefix(strings.TrimSpace(string(data)), "{") && json.Valid(data)
+}
+
+func (s Store) OriginalVersion(ctx context.Context, id string, version int) ([]byte, error) {
+	glog.Infof(ctx, "读取指定版本模板原件")
+	var data []byte
+	err := s.DB.QueryRowContext(ctx, "SELECT original FROM report_template WHERE is_deleted=false AND code=$1 AND ($2=0 OR version=$2)", id, version).Scan(&data)
+	if version != 0 && errors.Is(err, sql.ErrNoRows) {
+		return nil, Conflict
+	}
+	return data, err
 }

@@ -51,7 +51,7 @@ func prepareInspectionRun(ctx context.Context, source inspectionSource, scope in
 	if err != nil {
 		return preparedInspectionRun{}, apiError{400, err.Error()}
 	}
-	filters := append([]inspectionFilter{}, scope.filters...)
+	filters := scheduledInspectionFilters(scope.filters, until)
 	filters = append(filters, inspectionFilter{Key: scope.timeField, Start: from.Format(inspectionLocalTime), End: until.Format(inspectionLocalTime)})
 	query := &inspectionQuery{Filters: filters, Keyword: scope.keyword, scope: inspectionFactoryScope{field: scope.factoryField, values: scope.factories}}
 	run := preparedInspectionRun{from: from, until: until, skuField: scope.skuField, splitFields: scope.splitFields}
@@ -135,4 +135,36 @@ func renderInspectionColumns(ctx context.Context, original []byte, sheets []colu
 		}
 	}
 	return nil
+}
+
+// Relative fixed filters use the planned Beijing cutoff, including during replay.
+func scheduledInspectionFilters(filters []inspectionFilter, until time.Time) []inspectionFilter {
+	result := make([]inspectionFilter, 0, len(filters)+1)
+	for _, filter := range filters {
+		if strings.Contains(inspectionDateFields, "|"+filter.Key+"|") && filter.Start == "" && filter.End == "" {
+			day := time.Date(until.Year(), until.Month(), until.Day(), 0, 0, 0, 0, until.Location())
+			var start, end time.Time
+			switch filter.Value {
+			case "不限":
+				continue
+			case "当天":
+				start = day
+				end = day.AddDate(0, 0, 1)
+			case "本周":
+				start = day.AddDate(0, 0, -(int(day.Weekday())+6)%7)
+				end = start.AddDate(0, 0, 7)
+			case "本月":
+				start = day.AddDate(0, 0, 1-day.Day())
+				end = start.AddDate(0, 1, 0)
+			case "本年":
+				start = time.Date(day.Year(), time.January, 1, 0, 0, 0, 0, until.Location())
+				end = start.AddDate(1, 0, 0)
+			}
+			if !start.IsZero() {
+				filter.Start, filter.End, filter.Value = start.Format(time.DateOnly), end.Format(time.DateOnly), ""
+			}
+		}
+		result = append(result, filter)
+	}
+	return result
 }

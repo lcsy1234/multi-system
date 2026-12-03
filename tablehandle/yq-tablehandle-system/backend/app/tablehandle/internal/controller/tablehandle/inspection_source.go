@@ -21,12 +21,13 @@ type inspectionField struct {
 	Label string `json:"label"`
 }
 type inspectionQuery struct {
-	Filters []inspectionFilter
-	Keyword string
-	Keys    []string
-	Limit   int
-	Offset  int
-	scope   inspectionFactoryScope
+	Filters      []inspectionFilter
+	Keyword      string
+	Keys         []string
+	Limit        int
+	Offset       int
+	scope        inspectionFactoryScope
+	choiceValues []string
 }
 
 type inspectionFilter struct{ Key, Value, Start, End string }
@@ -134,6 +135,14 @@ func inspectionReaderFor(db inspectionQueries, err error) func(string) inspectio
 						query += " AND (instr(lower(" + field + "),lower(?))>0 OR instr(lower(" + alias + "),lower(?))>0)"
 						args = append(args, word, word)
 					}
+					if len(input.choiceValues) != 0 {
+						parameters := make([]string, len(input.choiceValues))
+						for index, value := range input.choiceValues {
+							parameters[index] = "?"
+							args = append(args, value)
+						}
+						query += " AND " + field + " IN (" + strings.Join(parameters, ",") + ")"
+					}
 					rows, err := db.QueryContext(ctx, query+" ORDER BY 1,2 LIMIT 200", args...)
 					if err != nil {
 						return nil, err
@@ -145,12 +154,13 @@ func inspectionReaderFor(db inspectionQueries, err error) func(string) inspectio
 							rows.Close()
 							return nil, err
 						}
+						name := label
 						if label != "" && label != value {
 							label = value + "（" + label + "）"
 						} else {
 							label = value
 						}
-						choices = append(choices, map[string]string{"value": value, "label": label})
+						choices = append(choices, map[string]string{"value": value, "label": label, "name": name})
 					}
 					err = rows.Err()
 					rows.Close()

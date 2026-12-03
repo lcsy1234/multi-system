@@ -17,9 +17,10 @@ func TestDetailWorkbookCopiesTwoRowRecordAndMovesFooter(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	for address, value := range map[string]string{"A1": "模板", "A3": "设备", "B3": "{项目}", "B4": "{测量}", "A5": "签字"} {
+	for address, value := range map[string]string{"A1": "线别：{线别}", "A3": "设备", "B3": "{项目}", "B4": "{测量}", "A5": "签字"} {
 		must(book.SetCellStr(sheet, address, value))
 	}
+	must(book.MergeCell(sheet, "A1", "C1"))
 	must(book.MergeCell(sheet, "A3", "A4"))
 	must(book.SetRowHeight(sheet, 4, 36))
 	style, err := book.NewStyle(&excelize.Style{Font: &excelize.Font{Bold: true}})
@@ -28,10 +29,10 @@ func TestDetailWorkbookCopiesTwoRowRecordAndMovesFooter(t *testing.T) {
 	must(book.SetCellFormula(sheet, "C3", `LEN(B3)+LEN("B3")+$D$1`))
 	must(book.SetCellFormula(sheet, "C5", "SUM(C3:C4)"))
 	must(book.SetDefinedName(&excelize.DefinedName{Name: "_xlnm.Print_Area", Scope: sheet, RefersTo: "Sheet1!$A$1:$D$5"}))
-	rule := DetailRule{Start: 3, End: 4, Bindings: map[string]string{"B3": "name", "B4": "value"}}
+	rule := DetailRule{Start: 3, End: 4, Bindings: map[string]string{"B3": "name", "B4": "value"}, Edits: map[string]string{"A1": "线别：四川一线"}}
 	records := []map[string]string{{"name": "甲", "value": "12"}, {"name": "乙", "value": "08"}}
 	must(WriteDetailWorkbook(book, sheet, rule, []string{"name", "value"}, records, 4, 5))
-	for address, want := range map[string]string{"B3": "甲", "B4": "12", "B5": "乙", "B6": "08", "A7": "签字"} {
+	for address, want := range map[string]string{"A1": "线别：四川一线", "B3": "甲", "B4": "12", "B5": "乙", "B6": "08", "A7": "签字"} {
 		got, err := book.GetCellValue(sheet, address)
 		must(err)
 		if got != want {
@@ -47,7 +48,7 @@ func TestDetailWorkbookCopiesTwoRowRecordAndMovesFooter(t *testing.T) {
 	}
 	merges, err := book.GetMergeCells(sheet)
 	must(err)
-	if len(merges) != 2 || merges[1].GetStartAxis() != "A5" || merges[1].GetEndAxis() != "A6" {
+	if len(merges) != 3 || merges[2].GetStartAxis() != "A5" || merges[2].GetEndAxis() != "A6" {
 		t.Fatalf("merges = %+v", merges)
 	}
 	height, err := book.GetRowHeight(sheet, 6)

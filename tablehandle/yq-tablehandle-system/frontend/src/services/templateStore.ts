@@ -1,7 +1,9 @@
 import type { ColumnLayout } from '../types/columnLayout';
 
 export type CellBinding = string | { formula: string };
+export type Classification = { parentId: string; parentVersion: number; key: string; value: string; label: string };
 export type TemplateDraft = {
+  classification?: Classification;
   id: string;
   name: string;
   version?: number;

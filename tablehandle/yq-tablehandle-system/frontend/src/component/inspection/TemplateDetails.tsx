@@ -10,6 +10,7 @@ export function FilterStatus({ row }: { row: ArchiveRow }) {
 }
 
 export function SplitTags({ row }: { row: ArchiveRow }) {
+  if (row.classification) return <span>{row.classification.label}（{row.classification.value}）</span>;
   if (!row.splitFields?.length) return <span className={styles.muted}>未设置</span>;
   return <div className={styles.tags}>{row.splitFields.map(field =>
     <Tag key={field.key} title={field.key}>{field.label}</Tag>

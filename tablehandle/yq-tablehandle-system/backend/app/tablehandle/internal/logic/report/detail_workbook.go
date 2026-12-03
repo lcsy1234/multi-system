@@ -73,10 +73,29 @@ func detailSourceCells(book *excelize.File, sheet string, rule DetailRule, field
 	if err := validateDetailBindings(rule, fields, width, height); err != nil {
 		return nil, err
 	}
+	merges, err := book.GetMergeCells(sheet)
+	if err != nil {
+		return nil, err
+	}
+	covered := map[[2]int]bool{}
+	for _, merge := range merges {
+		left, top, _ := excelize.CellNameToCoordinates(merge.GetStartAxis())
+		right, bottom, _ := excelize.CellNameToCoordinates(merge.GetEndAxis())
+		for row := top; row <= min(bottom, height); row++ {
+			for col := left; col <= min(right, width); col++ {
+				if row != top || col != left {
+					covered[[2]int{col, row}] = true
+				}
+			}
+		}
+	}
 	var cells []detailCell
 	for row := 1; row <= height; row++ {
 		for col := 1; col <= width; col++ {
 			address, _ := excelize.CoordinatesToCellName(col, row)
+			if covered[[2]int{col, row}] {
+				continue
+			}
 			formula, err := book.GetCellFormula(sheet, address)
 			if err != nil {
 				return nil, err

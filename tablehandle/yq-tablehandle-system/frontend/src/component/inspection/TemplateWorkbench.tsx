@@ -2,7 +2,9 @@ import { useContext, useEffect, useMemo, useRef, useState } from "react";
 import { RequestContext } from '../../service';
 import { FETCH_URLS } from '../../config.url.tablehandle';
 import ArchiveTable from './ArchiveTable';
-import {persistTemplate,loadTemplate} from '../../services/reportLedger';
+import ClassifyTemplate from './ClassifyTemplate';
+import {withClassificationHeaders} from '../../utils/classificationDraft';
+import {persistTemplate,loadTemplate,refreshClassification} from '../../services/reportLedger';
 import { generateColumnWorkbook } from '../../services/columnReport';
 import { deleteBlankColumn } from '../../services/templateColumns';
 import { recommendationLabels } from "../../hooks/useBindingRecommendations";
@@ -11,7 +13,7 @@ import { fillDynamicRows } from "../../utils/dynamicReport";
 import { detailRowNumber, fillDetailRows } from '../../utils/inspectionDetailRows';
 import { inspectionMatrix, matrixSlot, fillInspectionMatrix } from '../../utils/inspectionMatrix';
 import styles from "./TemplateWorkbench.module.less";
-import { Button, Modal, Select } from "antd";
+import { Button, Modal, Select, Space } from "antd";
 import { bindingTargets, coords, colName, exportWorkbook, openSheets, templateFieldName, type SheetView } from "../../utils/templateSheet";
 import {
   listDrafts,
@@ -81,7 +83,10 @@ export default function TemplateWorkbench({ online = false, section, onSection }
   const [take,setTake]=useState<number|null>(reportRecordLimit);
   const [configuringColumns,setConfiguringColumns]=useState(false);
   const [accepted,setAccepted]=useState(false);
-  const runMeta=useRef<{id:string;filled:number}>();
+  const runMeta=useRef<{id:string;filled:number;factories:string[];lines:string[]}>();
+  const [classifying,setClassifying]=useState(false);
+  const [categoryPreview,setCategoryPreview]=useState<Blob>();
+  const [classificationParent,setClassificationParent]=useState('');
   const [sessionLayouts,setSessionLayouts]=useState<TemplateDraft['columnLayouts']>();
   const [reportError, setReportError] = useState("");
   const resultPanel = useRef<HTMLElement>(null);
@@ -113,6 +118,7 @@ export default function TemplateWorkbench({ online = false, section, onSection }
   const [columnError, setColumnError] = useState("");
   async function display(next: TemplateDraft) {
     const parsed = await openSheets(next.original);
+    setCategoryPreview(undefined);
     setSheets(parsed);
     setDraft(next);
     setSessionLayouts(undefined);
@@ -146,7 +152,7 @@ export default function TemplateWorkbench({ online = false, section, onSection }
     return (!dirty && !edit) || window.confirm("放弃尚未保存的修改？");
   }
   async function storeDraft(next:TemplateDraft){if(!online){await saveDraft(next);setLibrary(await listDrafts());return next}return persistTemplate(request,{...next,fieldLabels:sourceMeta?Object.fromEntries(sourceMeta.fields.map(field=>[field.key,field.label])):next.fieldLabels});}
-  async function adopt(){if(!runMeta.current||!draft?.version||dirty||!report||!selection)throw Error('请先保存当前模板，再采用结果');const {id,filled}=runMeta.current;await request(FETCH_URLS.runs,{id,filled,name:report.name,templateId:draft.id,version:draft.version,source:selection.meta.name,take:matrixMode||detailMode||dynamic?take:null,filters:{...selection.appliedQuery,sourceId:selection.meta.id,labels:Object.fromEntries(selection.meta.fields.map(field=>[field.key,field.label])),record:selection.row?.code}});if(runMeta.current?.id===id)setAccepted(true);}
+  async function adopt(){if(!runMeta.current||!draft?.version||dirty||!report||!selection)throw Error('请先保存当前模板，再采用结果');const {id,filled,factories,lines}=runMeta.current;await request(FETCH_URLS.runs,{id,filled,name:report.name,templateId:draft.id,version:draft.version,source:selection.meta.name,take:matrixMode||detailMode||dynamic?take:null,filters:{...selection.appliedQuery,factories,lines,sourceId:selection.meta.id,labels:Object.fromEntries(selection.meta.fields.map(field=>[field.key,field.label])),record:selection.row?.code}});if(runMeta.current?.id===id)setAccepted(true);}
   function leaveCell() {
     if (edit && !window.confirm("放弃当前单元格尚未确认的修改？")) return false;
     setEdit(undefined);
@@ -443,7 +449,12 @@ export default function TemplateWorkbench({ online = false, section, onSection }
     const blob = await exportWorkbook(original, result.sheets, values);
     if (!current()) return;
     const url = URL.createObjectURL(blob);
-    runMeta.current={id:crypto.randomUUID(),filled:actual};
+    const tagValues=(key:string)=>{
+      const column=selection.meta.fields.findIndex(field=>field.key===key);
+      const records=matrixMode||detailMode||dynamic ? detailRecords : selection.row ? [selection.row] : [];
+      return [...new Set(records.map(record=>record.values[column]).filter(Boolean))];
+    };
+    runMeta.current={id:crypto.randomUUID(),filled:actual,factories:tagValues('factory_code'),lines:tagValues('line_code')};
     const code=selection.row?.code ?? "筛选结果";
     const name = `${draft.name.replace(/\.xlsx$/i, "")}-${code}.xlsx`;
     setReport({name,date:sourceDay(selection.row?.values[selection.meta.fields.findIndex(field=>field.key===executionField)]),code,sheets:result.sheets,values,missing:[...new Set(missing)],url,notes:result.notes,original:draft.original});
@@ -454,6 +465,8 @@ export default function TemplateWorkbench({ online = false, section, onSection }
     : edit ? "请先确认或取消当前单元格的编辑。"
     : dirty && !online ? "模板或筛选项有未保存的修改，请先点「保存模板」。"
     : !selection ? "请检查巡检数据源连接，并等待筛选完成。"
+    : draft?.classification && !draft.filterFields?.some(key=>draft.defaults?.[key]?.trim()) ? '请设置固定筛选值并保存分类模板。'
+    : draft?.classification && dirty ? '请先保存分类模板的固定筛选。'
     : online && !selection.count ? '没有符合筛选条件的记录，请调整筛选条件。'
     : online && (matrixMode || dynamic || detailMode) && (!Number.isSafeInteger(take) || (take ?? 0)<1) ? '请输入正整数截取条数。'
     : online && dynamic && Math.min(selection.count,take ?? 0)>12000 ? '超过工作表容量，请减少截取条数。'
@@ -486,7 +499,7 @@ export default function TemplateWorkbench({ online = false, section, onSection }
       binding: edit ? (binding === "=formula" ? formula : binding) : undefined, fields: sourceMeta?.fields ?? [],
     }} />
     <section className={`${styles.desk} ${online ? styles.onlineDesk : ''}`} aria-label="模板校对">
-      {online&&<div hidden={section!=='模板列表'}><ArchiveTable active={section==='模板列表'} onCreate={()=>{if(maySwitch()){setDraft(undefined);setSheets([]);setEdit(undefined);setDirty(false);onSection?.('报表模版')}}} onOpen={(id,fill)=>{if(maySwitch())void run(async()=>{await display(await loadTemplate(request,id));onSection?.(fill?'巡检数据源':'报表模版')})}}/>{notice&&<p role="status">{notice}</p>}</div>}
+      {online&&<div hidden={section!=='模板列表'}><ArchiveTable key={classificationParent} active={section==='模板列表'} parent={classificationParent} onParent={setClassificationParent} onCreate={()=>{if(maySwitch()){setDraft(undefined);setSheets([]);setEdit(undefined);setDirty(false);onSection?.('报表模版')}}} onOpen={(id,fill)=>{if(maySwitch())void run(async()=>{const next=await loadTemplate(request,id);await display(next);onSection?.(fill||next.classification?'巡检数据源':'报表模版')})}}/>{notice&&<p role="status">{notice}</p>}</div>}
       <section className="desk-panel" hidden={online && section !== '报表模版'}>
       <h2><small aria-hidden="true">01</small>报表模板</h2>
       <p className="desk-caption">选择空白表样，校对后保存到{online?'模板台账':'当前浏览器'}。</p>
@@ -736,15 +749,39 @@ export default function TemplateWorkbench({ online = false, section, onSection }
       </Modal>}
       <p role="status">{busy ? "正在读取或保存模板…" : notice}</p>
       </section>
-      <fieldset hidden={online && section !== '巡检数据源'} className="desk-panel" disabled={busy || generating}><InspectionSource take={take} onTake={online && (detailMode || matrixMode || dynamic) ? setTake : undefined} detailMode={detailMode} matrixMode={matrixMode} onSource={setSourceMeta} onSelection={setSelection} previewBindings={previewBindings} filterFields={filterFields} templateId={draft?.id}
+      <fieldset hidden={online && section !== '巡检数据源'} className="desk-panel" disabled={busy || generating}><InspectionSource take={take} onTake={online && (detailMode || matrixMode || dynamic) ? setTake : undefined} detailMode={detailMode} matrixMode={matrixMode} onSource={setSourceMeta} onSelection={setSelection} previewBindings={previewBindings} filterFields={filterFields} templateId={draft?.id} classification={draft?.classification}
         defaults={draft?.defaults} onDefaults={online&&draft?defaults=>{setDraft({...draft,defaults});setDirty(true);setNotice('默认值已调整，请保存模板')}:undefined} onFiltersChange={filterFields => {
           if (!draft) return;
           setDraft({ ...draft, filterFields });
           setDirty(true);
           setNotice("筛选项已调整，请保存模板");
         }} /></fieldset>
+      {online && section==='报表模版' && draft?.version && !draft.classification && <Space wrap>
+        <Button disabled={busy || dirty || !!edit} onClick={()=>setClassifying(true)}>自动拆表项</Button>
+        <Button onClick={()=>{if(maySwitch()){setClassificationParent(draft.id);onSection?.('模板列表');}}}>查看分类模板</Button>
+      </Space>}
+      {online && classifying && draft && <ClassifyTemplate draft={draft} sheets={sheets} onClose={()=>setClassifying(false)}
+        onDone={count=>{setClassifying(false);setClassificationParent(draft.id);setNotice(`已派生或匹配 ${count} 张分类模板`);onSection?.('模板列表');}}/>}
+      {online && section==='巡检数据源' && draft?.classification && <section className="desk-panel" aria-label="分类模板">
+        <h3>{draft.name}</h3>
+        <p>通用模板版本 V{draft.classification.parentVersion}</p>
+        <Space wrap><Button disabled={busy} onClick={()=>void run(async()=>{
+          setCategoryPreview(await exportWorkbook(draft.original,sheets,draft.edits,undefined,draft.columnWidths));
+        })}>预览分类模板</Button>
+        <Button disabled={busy || dirty} onClick={()=>void run(async()=>{
+          const current=draft.classification!;
+          const parent=await loadTemplate(request,current.parentId);
+          withClassificationHeaders(parent,await openSheets(parent.original),current);
+          await refreshClassification(request,draft,parent.version);
+          await display(await loadTemplate(request,draft.id));
+          setNotice('已刷新通用模板版本');
+        })}>更新引用版本</Button></Space>
+        <Modal visible={!!categoryPreview} title="分类模板预览" width="min(1100px, 95vw)" onCancel={()=>setCategoryPreview(undefined)} footer={null} destroyOnClose>
+          {categoryPreview && <OnlineWorkbook file={categoryPreview} name={draft.name} readonly readonlyTitle="分类模板原表"/>}
+        </Modal>
+      </section>}
       {online && section==='报表模版' && draft && <Button disabled={!!edit} onClick={()=>onSection?.('巡检数据源')}>接入数据并复核排版</Button>}
-      {online && section==='巡检数据源' && <section className="desk-panel"><h2>排版复核</h2>{!draft ? <p>请先到「模板列表」新建模板或打开已有模板。</p> : <><p>{draft.name} · {generationBlocker || (report ? '请核对列头、行名和对应数据。' : reportError || '正在用本次数据生成原表预览…')}</p>{sourceMeta && <><label>调整工作表 <select value={index} onChange={event=>setIndex(Number(event.target.value))}>{sheets.map((sheet,position)=><option key={sheet.name} value={position}>{sheet.name}</option>)}</select></label> <Button disabled={!selection?.count} onClick={()=>setConfiguringColumns(true)}>调整动态列排版</Button></>}{reportError && <Button onClick={()=>setRefresh(value=>value+1)}>重试预览</Button>}{(dirty||!draft.version)&&<Button disabled={busy} onClick={()=>void run(async()=>{setDraft(await storeDraft(draft));setDirty(false);setNotice('已保存到模板台账')})}>保存当前模板</Button>}{report && !accepted && <Button type="primary" disabled={busy||dirty||!draft.version} onClick={()=>void run(adopt)}>采用本次结果</Button>}{report && sessionLayouts && <Button onClick={()=>void run(async()=>{const next={...draft,columnLayouts:sessionLayouts,updated:Date.now()};setDraft(await storeDraft(next));setSessionLayouts(undefined);setDirty(false);setNotice('已保存模板及动态列规则');})}>保存为模板规则</Button>}<p role="status">{notice}</p></>}</section>}
+      {online && section==='巡检数据源' && <section className="desk-panel"><h2>排版复核</h2>{!draft ? <p>请先到「模板列表」新建模板或打开已有模板。</p> : <><p>{draft.name} · {generationBlocker || (report ? '请核对列头、行名和对应数据。' : reportError || '正在用本次数据生成原表预览…')}</p>{sourceMeta && <><label>调整工作表 <select value={index} onChange={event=>setIndex(Number(event.target.value))}>{sheets.map((sheet,position)=><option key={sheet.name} value={position}>{sheet.name}</option>)}</select></label> {!draft.classification && <Button disabled={!selection?.count} onClick={()=>setConfiguringColumns(true)}>调整动态列排版</Button>}</>}{reportError && <Button onClick={()=>setRefresh(value=>value+1)}>重试预览</Button>}{(dirty||!draft.version)&&<Button disabled={busy} onClick={()=>void run(async()=>{setDraft(await storeDraft(draft));setDirty(false);setNotice('已保存到模板台账')})}>保存当前模板</Button>}{report && !accepted && <Button type="primary" disabled={busy||dirty||!draft.version} onClick={()=>void run(adopt)}>采用本次结果</Button>}{report && sessionLayouts && <Button onClick={()=>void run(async()=>{const next={...draft,columnLayouts:sessionLayouts,updated:Date.now()};setDraft(await storeDraft(next));setSessionLayouts(undefined);setDirty(false);setNotice('已保存模板及动态列规则');})}>保存为模板规则</Button>}<p role="status">{notice}</p></>}</section>}
       {online && configuringColumns && view && draft && sourceMeta && <ColumnLayoutSettings key={view.name} sheet={view} fields={sourceMeta.fields} records={selection?.rows.slice(0,take ?? 0) ?? []} edits={draft.edits[view.name] ?? {}} initial={layouts?.[view.name]} onClose={()=>setConfiguringColumns(false)} onApply={rule=>{const next={...layouts,[view.name]:rule};if(section==='巡检数据源')setSessionLayouts(next);else {setDraft({...draft,columnLayouts:next});setSessionLayouts(undefined);setDirty(true);}setConfiguringColumns(false);}}/>}
       {draft && !online && (
         <div className="desk-actions">

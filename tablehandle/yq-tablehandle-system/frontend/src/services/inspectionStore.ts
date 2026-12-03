@@ -19,6 +19,7 @@ export type InspectionRecord = {
 };
 
 export type FilterChoice = { value: string; label: string };
+export type InspectionFilter = {key:string;start?:string;end?:string;value?:string};
 
 export const executionField = "first_exec_time";
 export const reportRecordLimit = 100;
@@ -78,15 +79,15 @@ export const currentSource = () => inspectionRequest<SourceMeta>("meta", {});
 export const readFilterChoices = (keys: string[], keyword: string, signal: AbortSignal) =>
   fileSource ? fileSource.choices(keys, keyword) : inspectionRequest<Record<string, FilterChoice[]>>("choices", {keys, keyword}, signal);
 
-export function inspectRecords(period: InspectionPeriod | ExecutionRange, keys: string[], values: Record<string,string>, signal: AbortSignal | undefined, keyword: string, rowFilter?: {key:string;value:string}, limit = 20, offset = 0) {
-  const {filters} = inspectionFilters(period,keys,values,keyword);
+export function inspectRecords(period: InspectionPeriod | ExecutionRange, keys: string[], values: Record<string,string>, signal: AbortSignal | undefined, keyword: string, rowFilter?: {key:string;value:string}, limit = 20, offset = 0, fixedFilters: InspectionFilter[] = []) {
+  const {filters} = inspectionFilters(period,keys,values,keyword,fixedFilters);
   if (fileSource) return fileSource.query(rowFilter ? [...filters,rowFilter] : filters,keyword,limit,offset);
   return inspectionRequest<{rows: InspectionRecord[]; count: number}>("query", {filters:rowFilter ? [...filters,rowFilter] : filters, keyword, limit, offset}, signal);
 }
 
 export const usesInspectionFile = (): boolean => !!fileSource;
 
-export function inspectionFilters(period: InspectionPeriod | ExecutionRange, keys: string[], values: Record<string,string>, keyword: string): {filters:{key:string;start?:string;end?:string;value?:string}[];keyword:string} {
+export function inspectionFilters(period: InspectionPeriod | ExecutionRange, keys: string[], values: Record<string,string>, keyword: string, fixedFilters: InspectionFilter[] = []): {filters:InspectionFilter[];keyword:string} {
   const conditions = keys.map(key => ({key, value: values[key]}));
   if (typeof period === 'string') conditions.push({key: executionField, value: period});
   const filters: {key:string;start?:string;end?:string;value?:string}[] = conditions.filter(({key,value}) => value && !(isTimeField(key) && value === "不限")).map(({key,value}) => {
@@ -94,5 +95,8 @@ export function inspectionFilters(period: InspectionPeriod | ExecutionRange, key
     return bounds ? {key, start: bounds[0], end: bounds[1]} : {key, value};
   });
   if (typeof period !== 'string') filters.push({key:executionField,...period});
+  for (const fixed of fixedFilters) {
+    if (!filters.some(item=>item.key===fixed.key && item.value===fixed.value && item.start===fixed.start && item.end===fixed.end)) filters.push(fixed);
+  }
   return {filters,keyword};
 }

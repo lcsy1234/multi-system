@@ -33,8 +33,13 @@ func ledgerHandler(action ledgerAction) ghttp.HandlerFunc {
 			writeJSON(req, 200, value)
 			return
 		}
+		var invalid apiError
 		status, msg := 500, "台账服务不可用，请重试"
 		switch {
+		case errors.As(err, &invalid):
+			status, msg = invalid.status, invalid.message
+		case errors.Is(err, ledger.InvalidClassification):
+			status, msg = 400, err.Error()
 		case errors.Is(err, badLedger):
 			status, msg = 400, err.Error()
 		case errors.Is(err, ledger.Conflict):
@@ -55,6 +60,7 @@ func BindLedger(server *ghttp.Server, db *sql.DB) {
 	bindAutomationResults(group, store, access)
 	bindAutomationReviews(group, store, access)
 	bindAutomationJobs(group, store, access)
+	bindClassifications(group, store)
 	for _, route := range []string{"/report-templates", "/report-runs"} {
 		runs := route == "/report-runs"
 		group.GET(route, ledgerHandler(func(req *ghttp.Request, _ string) (any, error) {
@@ -84,12 +90,20 @@ func BindLedger(server *ghttp.Server, db *sql.DB) {
 			if status != "" && (runs || (status != "fixed" && status != "pending" && status != "unconfigured")) {
 				return nil, badLedger
 			}
-			return store.List(req.Context(), runs, ledger.Query{FilterStatus: status, Name: query.Get("name"), Source: query.Get("source"), Creator: query.Get("creator"), Template: query.Get("template"), Start: query.Get("start"), End: query.Get("end"), Page: page, Size: size})
+			return store.List(req.Context(), runs, ledger.Query{FilterStatus: status, Parent: query.Get("parent"), Factory: query.Get("factory"), Line: query.Get("line"), Rule: query.Get("rule"), Name: query.Get("name"), Source: query.Get("source"), Creator: query.Get("creator"), Template: query.Get("template"), Start: query.Get("start"), End: query.Get("end"), Page: page, Size: size})
 		}))
 	}
 	group.GET("/report-templates/:id", ledgerHandler(func(req *ghttp.Request, id string) (any, error) { return store.Template(req.Context(), id) }))
 	group.GET("/report-templates/:id/original", ledgerHandler(func(req *ghttp.Request, id string) (any, error) {
-		data, err := store.Original(req.Context(), id)
+		version := 0
+		if requested := req.URL.Query().Get("version"); requested != "" {
+			var err error
+			version, err = strconv.Atoi(requested)
+			if err != nil || version < 1 {
+				return nil, badLedger
+			}
+		}
+		data, err := store.OriginalVersion(req.Context(), id, version)
 		return map[string]any{"bytes": data}, err
 	}))
 	save := ledgerHandler(func(req *ghttp.Request, id string) (any, error) {

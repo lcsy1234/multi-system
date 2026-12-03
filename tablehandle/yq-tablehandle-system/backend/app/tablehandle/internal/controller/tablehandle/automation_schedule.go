@@ -57,7 +57,7 @@ func bindAutomationSchedules(group *ghttp.RouterGroup, store ledger.Store, acces
 		if err != nil {
 			return nil, err
 		}
-		preview, _, err := previewAutomationSchedule(req.Context(), store, principal, input, time.Now())
+		preview, _, err := previewAutomationSchedule(req.Context(), store, principal, &input, time.Now())
 		return preview, err
 	}))
 	group.PUT("/automation/schedules/:id", automationHandler(access, true, func(req *ghttp.Request, principal automationPrincipal) (any, error) {
@@ -73,7 +73,7 @@ func bindAutomationSchedules(group *ghttp.RouterGroup, store ledger.Store, acces
 			err := store.DisableSchedule(req.Context(), input.TemplateCode, input.ScheduleVersion)
 			return map[string]bool{"enabled": false}, err
 		}
-		_, planned, err := previewAutomationSchedule(req.Context(), store, principal, input, time.Now())
+		_, planned, err := previewAutomationSchedule(req.Context(), store, principal, &input, time.Now())
 		if err != nil {
 			return nil, err
 		}
@@ -166,7 +166,7 @@ func automationScheduleFor(ctx context.Context, store ledger.Store, code string,
 	return &automationScheduleView{release.TemplateVersion, schedule.Version, schedule.Enabled, schedule.NextAt, rules.DailyTime, release.WindowHours, rules}, nil
 }
 
-func previewAutomationSchedule(ctx context.Context, store ledger.Store, principal automationPrincipal, input automationScheduleInput, now time.Time) (any, time.Time, error) {
+func previewAutomationSchedule(ctx context.Context, store ledger.Store, principal automationPrincipal, input *automationScheduleInput, now time.Time) (any, time.Time, error) {
 	if !principal.covers(input.Rules.Factories) {
 		return nil, time.Time{}, apiError{403, "所选工厂超出当前权限"}
 	}
@@ -184,7 +184,30 @@ func previewAutomationSchedule(ctx context.Context, store ledger.Store, principa
 	if template.Version != input.TemplateVersion {
 		return nil, time.Time{}, ledger.Conflict
 	}
-	original, err := store.Original(ctx, input.TemplateCode)
+	if template.Classification != nil {
+		filters, err := template.Classification.Filters(ctx, template.Config)
+		if err != nil {
+			return nil, time.Time{}, apiError{400, err.Error()}
+		}
+		if template.FilterStatus != "fixed" {
+			return nil, time.Time{}, apiError{400, "请先保存分类模板的固定筛选"}
+		}
+		for _, filter := range input.Rules.Filters {
+			if filter.Key == template.Classification.Key && (filter.Value != template.Classification.Value || filter.Start != "" || filter.End != "") {
+				return nil, time.Time{}, apiError{400, "固定筛选与模板分类条件冲突"}
+			}
+		}
+		input.Rules.Filters = nil
+		keys := make([]string, 0, len(filters))
+		for key := range filters {
+			keys = append(keys, key)
+		}
+		slices.Sort(keys)
+		for _, key := range keys {
+			input.Rules.Filters = append(input.Rules.Filters, inspectionFilter{Key: key, Value: filters[key]})
+		}
+	}
+	original, err := store.OriginalVersion(ctx, input.TemplateCode, input.TemplateVersion)
 	if err != nil {
 		return nil, time.Time{}, err
 	}

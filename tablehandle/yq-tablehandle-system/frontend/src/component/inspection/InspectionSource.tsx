@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { filePreview } from "../../services/inspectionFile";
 import styles from "./InspectionSource.module.less";
 import { AutoComplete, Button, DatePicker, Input, InputNumber, Select } from "antd";
@@ -15,6 +15,7 @@ import {
   type SourceMeta,
 } from "../../services/inspectionStore";
 
+import type { Classification } from "../../services/templateStore";
 import type { SourceSelection } from "../../types/sourceSelection";
 
 function periodOptions() {
@@ -27,7 +28,7 @@ function periodOptions() {
 
 export default function InspectionSource({
   onSelection, onSource, matrixMode, detailMode, take, onTake,
-  previewBindings, filterFields, onFiltersChange, templateId, defaults, onDefaults,
+  previewBindings, filterFields, onFiltersChange, templateId, defaults, onDefaults, classification,
 }: {
   onSource: (source:SourceMeta)=>void;
   matrixMode: boolean;
@@ -39,6 +40,7 @@ export default function InspectionSource({
   filterFields: string[];
   onFiltersChange: (fields: string[]) => void;
   templateId?: string;
+  classification?: Classification;
   defaults?:Record<string,string>;
   onDefaults?:(values:Record<string,string>)=>void;
 }) {
@@ -84,10 +86,13 @@ export default function InspectionSource({
       live = false;
     };
   }, [onSource]);
+  const fixedFilters = useMemo(() => classification
+    ? [...inspectionFilters("不限", Object.keys(defaults ?? {}), defaults ?? {}, "").filters, {key:classification.key,value:classification.value}]
+    : [], [classification, defaults]);
   const incompleteRange = period === '自定义' && !range;
   const effectivePeriod = period === '自定义' ? range ?? '不限' : period;
-  const loadRows = (limit:number,offset=0) => inspectRecords(effectivePeriod,filterFields,values,undefined,keyword,undefined,limit,offset);
-  const queryRow = (key:string,value:string,limit=reportRecordLimit,offset=0) => inspectRecords(effectivePeriod,filterFields,values,undefined,keyword,{key,value},limit,offset);
+  const loadRows = (limit:number,offset=0) => inspectRecords(effectivePeriod,filterFields,values,undefined,keyword,undefined,limit,offset,fixedFilters);
+  const queryRow = (key:string,value:string,limit=reportRecordLimit,offset=0) => inspectRecords(effectivePeriod,filterFields,values,undefined,keyword,{key,value},limit,offset,fixedFilters);
   useEffect(() => {
     let live = true;
     setResult(undefined);
@@ -97,14 +102,14 @@ export default function InspectionSource({
     const controller = new AbortController();
     const timer = window.setTimeout(() => {
       if (!source || incompleteRange) return;
-      inspectRecords(effectivePeriod, filterFields, values, controller.signal, keyword)
+      inspectRecords(effectivePeriod, filterFields, values, controller.signal, keyword, undefined, undefined, undefined, fixedFilters)
         .then((next) => {
           if (live) {
             setResult(next);
             onSelection({
               meta: source, rows:next.rows, queryRow, loadRows,
-              appliedQuery: inspectionFilters(effectivePeriod,filterFields,values,keyword),
-              query: usesInspectionFile() ? undefined : inspectionFilters(effectivePeriod,filterFields,values,keyword),
+              appliedQuery: inspectionFilters(effectivePeriod,filterFields,values,keyword,fixedFilters),
+              query: usesInspectionFile() ? undefined : inspectionFilters(effectivePeriod,filterFields,values,keyword,fixedFilters),
               row: next.count === 1 ? next.rows[0] : undefined,
               count: next.count,
             });
@@ -119,10 +124,13 @@ export default function InspectionSource({
       clearTimeout(timer);
       controller.abort();
     };
-  }, [source, effectivePeriod, incompleteRange, onSelection, filterFields, values, keyword]);
+  }, [source, effectivePeriod, incompleteRange, onSelection, filterFields, values, keyword, fixedFilters]);
   const record = result?.rows[onTake ? 0 : sample];
   const taskNameIndex = source?.fields.findIndex(field => field.key === "task_name") ?? -1;
-  const available = source?.fields ?? [];
+  const classKey = classification?.key;
+  const displayKey = classKey?.replace(/_code$/, '_name');
+  const isClassificationField = (key: string) => key === classKey || key === displayKey;
+  const available = (source?.fields ?? []).filter(field=>!isClassificationField(field.key));
   const unused = available.filter(field => !filterFields.includes(field.key));
   const nextField = unused.find(field => !isTimeField(field.key) && field.key !== "task_code") ?? unused[0];
   function replaceFilter(oldKey: string, newKey?: string) {
@@ -158,6 +166,7 @@ export default function InspectionSource({
           <section aria-label="变量筛选" className={styles.sourceFilters}>
             {onDefaults&&<Button onClick={()=>onDefaults(Object.fromEntries(filterFields.filter(key=>values[key]).map(key=>[key,values[key]])))}>将当前字段值设为模板默认值</Button>}
             <h4>ADS 数据筛选</h4>
+            {classification && <p>分类条件 · {source.fields.find(field=>field.key===classification.key)?.label ?? classification.key}：{classification.label}（{classification.value}）</p>}
             <div className={styles.sourceColumns}>
               <div>
                 <div className={styles.filterBar}>
@@ -204,9 +213,9 @@ export default function InspectionSource({
               </div>
               <details><summary>查看 ADS 字段和样例值</summary>
                 <div className={styles.previewScroll}><table aria-label="ADS 字段和样例值"><thead><tr><th>字段名称</th><th>字段编码</th><th>当前结果中的样例值</th><th>筛选项</th></tr></thead>
-                  <tbody>{available.map((field,index) => <tr key={field.key}><td>{field.label}</td><td><code>{field.key}</code></td>
+                  <tbody>{source.fields.map((field,index) => <tr key={field.key}><td>{field.label}</td><td><code>{field.key}</code></td>
                     <td>{[...new Set(result?.rows.map(row => displayValue(field.key,row.values[index] ?? '')).filter(Boolean))].slice(0,3).join('、') || '—'}</td>
-                    <td><Button disabled={!templateId || filterFields.includes(field.key)} onClick={() => onFiltersChange([...filterFields,field.key])}>{filterFields.includes(field.key) ? '已添加' : '加入筛选'}</Button></td>
+                    <td><Button disabled={!templateId || isClassificationField(field.key) || filterFields.includes(field.key)} onClick={() => onFiltersChange([...filterFields,field.key])}>{isClassificationField(field.key) ? '分类条件' : filterFields.includes(field.key) ? '已添加' : '加入筛选'}</Button></td>
                   </tr>)}</tbody></table></div>
               </details>
             </div>
@@ -233,7 +242,7 @@ export default function InspectionSource({
                     onChange={(event) => {
                       setSample(Number(event.target.value));
                       setConfirmed("");
-                      onSelection({ meta: source, rows:result.rows, queryRow, loadRows, count: result.count, appliedQuery:inspectionFilters(effectivePeriod,filterFields,values,keyword) });
+                      onSelection({ meta: source, rows:result.rows, queryRow, loadRows, count: result.count, appliedQuery:inspectionFilters(effectivePeriod,filterFields,values,keyword,fixedFilters) });
                     }}
                   >
                     {result.rows.map((row, index) => (
@@ -246,7 +255,7 @@ export default function InspectionSource({
                 {!detailMode && !matrixMode && result.count > 1 && record && <div>
                   <Button htmlType="button" disabled={confirmed === record.code} onClick={() => {
                     setConfirmed(record.code);
-                    onSelection({ meta: source, rows:result.rows, queryRow, loadRows, count: result.count, row: record, appliedQuery:inspectionFilters(effectivePeriod,filterFields,values,keyword) });
+                    onSelection({ meta: source, rows:result.rows, queryRow, loadRows, count: result.count, row: record, appliedQuery:inspectionFilters(effectivePeriod,filterFields,values,keyword,fixedFilters) });
                   }}>选用这条记录</Button>
                   {confirmed && <span role="status"> 本次报表使用：{confirmed}</span>}
                 </div>}
