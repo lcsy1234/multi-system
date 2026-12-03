@@ -34,6 +34,7 @@ test('动态列从 168 条中默认截取 100 条，自定义跨页条数后导�
     await initial;
     const take = page.getByLabel('本次截取条数',{exact:true});
     assert.equal(await take.inputValue(),'100');
+    assert.equal(await page.getByLabel('预览记录',{exact:true}).count(), 0);
     for (const requested of [5,123,200]) {
       const actual = Math.min(requested,168);
       const result = generated(actual);

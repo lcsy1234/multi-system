@@ -120,7 +120,7 @@ export default function InspectionSource({
       controller.abort();
     };
   }, [source, effectivePeriod, incompleteRange, onSelection, filterFields, values, keyword]);
-  const record = result?.rows[sample];
+  const record = result?.rows[onTake ? 0 : sample];
   const taskNameIndex = source?.fields.findIndex(field => field.key === "task_name") ?? -1;
   const available = source?.fields ?? [];
   const unused = available.filter(field => !filterFields.includes(field.key));
@@ -220,35 +220,37 @@ export default function InspectionSource({
             <>
               <p>
                 命中 {result.count} 条。
-                {onTake ? (take && take>0 ? `按查询顺序取前 ${Math.min(result.count,take)} 条填报；预览不改变截取范围。` : '请输入正整数条数。') : detailMode ? `本次填入 ${result.count} 行，每条记录一行；下方仅供预览。` : matrixMode ? `本次填入 ${Math.min(result.count,reportRecordLimit)} 条，每条记录按执行时间展开一列，预览不会改变结果范围。` : result.count > 1
+                {onTake ? (take && take>0 ? `按查询顺序取前 ${Math.min(result.count,take)} 条填报。` : '请输入正整数条数。') : detailMode ? `本次填入 ${result.count} 行，每条记录一行；下方仅供预览。` : matrixMode ? `本次填入 ${Math.min(result.count,reportRecordLimit)} 条，每条记录按执行时间展开一列，预览不会改变结果范围。` : result.count > 1
                   ? `可从下方 ${result.rows.length} 条候选中选用一条，或继续筛选。`
                   : ""}
               </p>
-              <label>
-                预览记录{" "}
-                <select
-                  aria-label="预览记录"
-                  value={sample}
-                  onChange={(event) => {
-                    setSample(Number(event.target.value));
-                    setConfirmed("");
-                    onSelection({ meta: source, rows:result.rows, queryRow, loadRows, count: result.count, appliedQuery:inspectionFilters(effectivePeriod,filterFields,values,keyword) });
-                  }}
-                >
-                  {result.rows.map((row, index) => (
-                    <option key={row.code} value={index}>
-                      {row.code}{row.values[taskNameIndex] && ` · ${row.values[taskNameIndex]}`}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              {!detailMode && !matrixMode && result.count > 1 && record && <div>
-                <Button htmlType="button" disabled={confirmed === record.code} onClick={() => {
-                  setConfirmed(record.code);
-                  onSelection({ meta: source, rows:result.rows, queryRow, loadRows, count: result.count, row: record, appliedQuery:inspectionFilters(effectivePeriod,filterFields,values,keyword) });
-                }}>选用这条记录</Button>
-                {confirmed && <span role="status"> 本次报表使用：{confirmed}</span>}
-              </div>}
+              {!onTake && <>
+                <label>
+                  预览记录{" "}
+                  <select
+                    aria-label="预览记录"
+                    value={sample}
+                    onChange={(event) => {
+                      setSample(Number(event.target.value));
+                      setConfirmed("");
+                      onSelection({ meta: source, rows:result.rows, queryRow, loadRows, count: result.count, appliedQuery:inspectionFilters(effectivePeriod,filterFields,values,keyword) });
+                    }}
+                  >
+                    {result.rows.map((row, index) => (
+                      <option key={row.code} value={index}>
+                        {row.code}{row.values[taskNameIndex] && ` · ${row.values[taskNameIndex]}`}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                {!detailMode && !matrixMode && result.count > 1 && record && <div>
+                  <Button htmlType="button" disabled={confirmed === record.code} onClick={() => {
+                    setConfirmed(record.code);
+                    onSelection({ meta: source, rows:result.rows, queryRow, loadRows, count: result.count, row: record, appliedQuery:inspectionFilters(effectivePeriod,filterFields,values,keyword) });
+                  }}>选用这条记录</Button>
+                  {confirmed && <span role="status"> 本次报表使用：{confirmed}</span>}
+                </div>}
+              </>}
               <details>
                 <summary>已绑定变量与当前记录值</summary>
                 {!previewBindings.length ? <p>当前模板尚未绑定变量。</p> :
