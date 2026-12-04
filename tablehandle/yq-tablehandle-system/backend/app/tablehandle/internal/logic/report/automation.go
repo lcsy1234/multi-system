@@ -36,6 +36,60 @@ func NextDailySchedule(now time.Time, dailyTime string) (time.Time, error) {
 	return next.UTC(), nil
 }
 
+type TriggerRules struct {
+	Frequency   string `json:"frequency,omitempty"`
+	Weekday     int    `json:"weekday,omitempty"`
+	ReplayMonth string `json:"replayMonth,omitempty"`
+	Take        int    `json:"take,omitempty"`
+}
+
+func (r TriggerRules) Next(now time.Time, clock string) (time.Time, error) {
+	glog.Infof(nil, "计算巡检计划的下次触发时间")
+	next, err := NextDailySchedule(now, clock)
+	if err != nil {
+		return next, err
+	}
+	switch r.Frequency {
+	case "", "daily":
+	case "halfDay":
+		if other := next.Add(-12 * time.Hour); other.After(now) {
+			next = other
+		}
+	case "weekly":
+		if r.Weekday < 0 || r.Weekday > 6 {
+			return time.Time{}, gerror.New("星期无效")
+		}
+		for int(next.In(time.FixedZone("CST", 28800)).Weekday()) != r.Weekday {
+			next = next.AddDate(0, 0, 1)
+		}
+	default:
+		return time.Time{}, gerror.New("频率无效")
+	}
+	return next, nil
+}
+func (r TriggerRules) Interval() time.Duration {
+	glog.Infof(nil, "计算巡检计划的触发间隔")
+	if r.Frequency == "weekly" {
+		return 7 * 24 * time.Hour
+	}
+	if r.Frequency == "halfDay" {
+		return 12 * time.Hour
+	}
+	return 24 * time.Hour
+}
+func (r TriggerRules) Window(at time.Time, hours int) (time.Time, time.Time, error) {
+	glog.Infof(nil, "计算巡检记录的查询时间范围")
+	zone := time.FixedZone("CST", 28800)
+	if r.ReplayMonth == "" {
+		return ScheduledWindow(at.In(zone), hours)
+	}
+	start, err := time.ParseInLocation("2006-01", r.ReplayMonth, zone)
+	if err != nil {
+		return time.Time{}, time.Time{}, gerror.New("回放月份无效")
+	}
+	return start, start.AddDate(0, 1, 0), nil
+}
+
 type FactoryCoverage struct {
 	Matched  int
 	Included int
@@ -57,18 +111,26 @@ const maxReportGroups = 12000
 const maxReportGroupMemberships = 120000
 
 func SplitFactoryReports(factoryField string, fields, factories []string, rows []map[string]string) (FactoryReportSplit, error) {
-	return splitFactoryReports(factoryField, fields, factories, "", rows, false)
+	return splitFactoryReports(factoryField, fields, factories, "", rows, false, nil)
 }
 
 func SplitFactoryReportsBySKU(factoryField string, fields, factories []string, skuField string, rows []map[string]string) (FactoryReportSplit, error) {
-	return splitFactoryReports(factoryField, fields, factories, skuField, rows, false)
+	return splitFactoryReports(factoryField, fields, factories, skuField, rows, false, nil)
 }
 
-func DiscoverInspectionCombinations(factoryField string, fields, factories []string, skuField string, rows []map[string]string) (FactoryReportSplit, error) {
-	return splitFactoryReports(factoryField, fields, factories, skuField, rows, true)
+func DiscoverInspectionCombinations(factoryField string, fields, factories []string, skuField string, rows []map[string]string, cascadeFields []string) (FactoryReportSplit, error) {
+	return splitFactoryReports(factoryField, fields, factories, skuField, rows, true, cascadeFields)
 }
 
-func splitFactoryReports(factoryField string, fields, factories []string, skuField string, rows []map[string]string, discover bool) (FactoryReportSplit, error) {
+func splitFactoryReports(factoryField string, fields, factories []string, skuField string, rows []map[string]string, discover bool, cascadeFields []string) (FactoryReportSplit, error) {
+	return splitWithPaths(factoryField, fields, factories, skuField, rows, discover, cascadeFields, nil, false)
+}
+
+func DiscoverPaths(factoryField string, fields, factories []string, skuField string, rows []map[string]string, parents []string, actualOnly bool) (FactoryReportSplit, error) {
+	return splitWithPaths(factoryField, fields, factories, skuField, rows, true, nil, parents, actualOnly)
+}
+
+func splitWithPaths(factoryField string, fields, factories []string, skuField string, rows []map[string]string, discover bool, cascadeFields, parents []string, actualOnly bool) (FactoryReportSplit, error) {
 	glog.Debug(nil, "按工厂拆分巡检报表")
 	seenFields := make(map[string]bool, len(fields))
 	for _, field := range fields {
@@ -88,27 +150,48 @@ func splitFactoryReports(factoryField string, fields, factories []string, skuFie
 		result.Coverage[factory] = FactoryCoverage{}
 	}
 	groups := make(map[string]int)
-	// Named factory templates mirror manual grouping: a line and position must occur together in a source row.
-	if discover && !seenFields["factory_name"] {
-		values := make([][]string, len(fields))
-		counts := make([]string, len(fields))
+	if parents != nil {
+		paths, err := SplitPaths(fields, parents)
+		if err != nil {
+			return FactoryReportSplit{}, err
+		}
+		if !actualOnly {
+			candidates, err := pathCandidates(paths, fields, skuField, rows, factoryField, result.Coverage)
+			if err != nil {
+				return FactoryReportSplit{}, err
+			}
+			for _, values := range candidates {
+				encoded, _ := json.Marshal(values)
+				groups[string(encoded)] = len(result.Groups)
+				result.Groups = append(result.Groups, FactoryReportGroup{Dimensions: values})
+			}
+		}
+	} else if discover {
+		axes := inspectionSplitAxes(fields, cascadeFields)
+		values := make([][][]string, len(axes))
+		counts := make([]string, len(axes))
 		total := big.NewInt(1)
-		for i, field := range fields {
+		for i, axis := range axes {
+			keys := make([]string, len(axis))
+			for j, position := range axis {
+				keys[j] = fields[position]
+			}
 			seen := map[string]bool{}
 			for _, row := range rows {
 				if _, ok := result.Coverage[row[factoryField]]; !ok {
 					continue
 				}
-				for _, part := range groupDimensions([]string{field}, skuField, row) {
-					if !seen[part[0]] {
-						seen[part[0]] = true
-						values[i] = append(values[i], part[0])
+				for _, part := range groupDimensions(keys, skuField, row) {
+					encoded, _ := json.Marshal(part)
+					if !seen[string(encoded)] {
+						seen[string(encoded)] = true
+						values[i] = append(values[i], part)
 					}
 				}
 			}
-			slices.Sort(values[i])
+			slices.SortFunc(values[i], slices.Compare[[]string])
 			total.Mul(total, big.NewInt(int64(len(values[i]))))
-			counts[i] = fmt.Sprintf("%s=%d", field, len(values[i]))
+			counts[i] = fmt.Sprintf("%s=%d", strings.Join(keys, "/"), len(values[i]))
 		}
 		if total.Cmp(big.NewInt(maxReportGroups)) > 0 {
 			return FactoryReportSplit{}, gerror.NewCodef(gcode.CodeInvalidParameter, "拆表字段 %s，预计 %s 个组合，单批上限 %d", strings.Join(counts, "、"), total.String(), maxReportGroups)
@@ -117,8 +200,11 @@ func splitFactoryReports(factoryField string, fields, factories []string, skuFie
 			for n := 0; n < int(total.Int64()); n++ {
 				valuesAt := make([]string, len(fields))
 				offset := n
-				for i := len(fields) - 1; i >= 0; i-- {
-					valuesAt[i] = values[i][offset%len(values[i])]
+				for i := len(axes) - 1; i >= 0; i-- {
+					path := values[i][offset%len(values[i])]
+					for j, position := range axes[i] {
+						valuesAt[position] = path[j]
+					}
 					offset /= len(values[i])
 				}
 				encoded, _ := json.Marshal(valuesAt)
@@ -165,6 +251,27 @@ func splitFactoryReports(factoryField string, fields, factories []string, skuFie
 		result.Coverage[factory] = coverage
 	}
 	return result, nil
+}
+
+func inspectionSplitAxes(fields, cascadeFields []string) [][]int {
+	glog.Debug(nil, "区分级联路径和独立拆表项")
+	var axes [][]int
+	cascade := -1
+	if cascadeFields == nil {
+		cascadeFields = []string{"factory_name", "factory_code", "line_name", "line_code", "position_name", "position_code"}
+	}
+	for index, field := range fields {
+		if slices.Contains(cascadeFields, field) {
+			if cascade == -1 {
+				cascade = len(axes)
+				axes = append(axes, nil)
+			}
+			axes[cascade] = append(axes[cascade], index)
+		} else {
+			axes = append(axes, []int{index})
+		}
+	}
+	return axes
 }
 
 func groupDimensions(fields []string, skuField string, row map[string]string) [][]string {

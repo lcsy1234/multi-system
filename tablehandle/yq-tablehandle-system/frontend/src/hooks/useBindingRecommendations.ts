@@ -1,4 +1,4 @@
-import { bindingTargets, coords, type SheetView } from '../utils/templateSheet';
+import { bindingTargets, normalizeReportMarker, coords, type SheetView } from '../utils/templateSheet';
 import { inspectionMatrix, matrixSlot } from '../utils/inspectionMatrix';
 
 export function recommendationLabels(sheet: SheetView, edits?: Record<string, string>) {
@@ -7,7 +7,7 @@ export function recommendationLabels(sheet: SheetView, edits?: Record<string, st
   for (const row of sheet.rows) {
     let left = '';
     for (const cell of row.cells) {
-      const text = (edits?.[cell.address] ?? cell.text).trim();
+      const text = normalizeReportMarker(edits?.[cell.address] ?? cell.text).trim();
       const { col } = coords(cell.address);
       const tokens = text.match(/\{[^{}]+\}/g);
       if (cell.formula) continue;
@@ -29,7 +29,7 @@ export function recommendationLabels(sheet: SheetView, edits?: Record<string, st
     for (const row of sheet.rows) for (const cell of row.cells) {
       const slot = matrixSlot(matrix, cell.address);
       if (slot) labels[cell.address] = [matrix.lines.get(coords(slot).row) ?? '执行时间'];
-      else if (coords(cell.address).row >= matrix.header || !(edits?.[cell.address] ?? cell.text).includes('{')) delete labels[cell.address];
+      else if (!(edits?.[cell.address] ?? cell.text).includes('{')) delete labels[cell.address];
     }
     return labels;
   }

@@ -157,6 +157,9 @@ func classifiedConfig(parent, existing json.RawMessage, classification Classific
 		return nil, err
 	}
 	delete(config, "splitFields")
+	delete(config, "cascadeFields")
+	delete(config, "splitParents")
+	delete(config, "actualOnly")
 	for _, part := range classification.Parts() {
 		name := ClassificationDisplayField(part.Key)
 		filters.Fields = slices.DeleteFunc(filters.Fields, func(key string) bool { return key == part.Key || key == name })

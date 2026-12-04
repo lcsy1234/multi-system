@@ -104,6 +104,7 @@ test('真实动态列模板：八条记录经 Go 生成，固定签字栏及样�
     assert.equal(savedSheet.cellData[4][15].v,'日期：');
     assert.ok(savedSheet.columnCount>14,'签字长文本后应保留可横向滚动的显示空间');
     await page.reload();await button('报表记录').click();
+    await page.getByRole('tab',{name:'手工填报'}).click();
     const reportRow=page.getByRole('row').filter({hasText:templateName.replace('.xlsx','')}).filter({has:page.getByRole('button',{name:'打开报表',exact:true})}).first();
     await reportRow.getByRole('button',{name:'打开报表',exact:true}).click();
     const download=page.waitForEvent('download');await button('导出 Excel').click();

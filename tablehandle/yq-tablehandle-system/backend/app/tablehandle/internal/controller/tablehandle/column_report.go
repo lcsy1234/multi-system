@@ -27,14 +27,15 @@ type columnReportRequest struct {
 }
 
 type columnReportSheet struct {
-	Name       string                   `json:"name"`
-	Rule       report.ColumnRule        `json:"rule"`
-	Detail     *report.DetailRule       `json:"detail,omitempty"`
-	Computed   map[string]string        `json:"computed,omitempty"`
-	Scalars    map[string]report.Scalar `json:"scalars,omitempty"`
-	Conditions []report.ReportCondition `json:"conditions,omitempty"`
-	Width      int                      `json:"width"`
-	Height     int                      `json:"height"`
+	ColumnWidths map[int]int              `json:"columnWidths,omitempty"`
+	Name         string                   `json:"name"`
+	Rule         report.ColumnRule        `json:"rule"`
+	Detail       *report.DetailRule       `json:"detail,omitempty"`
+	Computed     map[string]string        `json:"computed,omitempty"`
+	Scalars      map[string]report.Scalar `json:"scalars,omitempty"`
+	Conditions   []report.ReportCondition `json:"conditions,omitempty"`
+	Width        int                      `json:"width"`
+	Height       int                      `json:"height"`
 }
 
 type columnReportResponse struct {
@@ -205,20 +206,34 @@ func writeGroupedColumnReport(original io.Reader, input *columnReportRequest, gr
 func writeReportSheet(book *excelize.File, sheet columnReportSheet, fields []string, records []map[string]string) (report.ColumnPlan, error) {
 	shift := report.ConditionShift{}
 	var plan report.ColumnPlan
+	for column, pixels := range sheet.ColumnWidths {
+		if column < 1 || column > sheet.Width || pixels < 24 || pixels > 1200 {
+			return plan, apiError{400, "模板列宽超出范围"}
+		}
+		name, err := excelize.ColumnNumberToName(column)
+		if err != nil {
+			return plan, err
+		}
+		if err := book.SetColWidth(sheet.Name, name, name, float64(pixels-5)/7); err != nil {
+			return plan, err
+		}
+	}
 	fields, records, err := report.ExpandBindingExpressions(sheet.Computed, fields, records)
 	if err != nil {
 		return plan, err
 	}
-	if detail := sheet.Detail; detail != nil {
-		if sheet.Rule.Mode != "" || len(sheet.Scalars) > 0 {
-			return plan, apiError{400, "同一张工作表需选择一个布局"}
+	detail := sheet.Detail
+	hybrid := detail != nil && sheet.Rule.Mode != ""
+	if detail != nil && !hybrid && len(sheet.Scalars) != 0 {
+		return plan, apiError{400, "纵向明细模板应使用明细绑定"}
+	}
+	right, matrixEnd, endErr := excelize.CellNameToCoordinates(sheet.Rule.End)
+	if hybrid {
+		if endErr != nil || detail.Start <= matrixEnd || right != sheet.Width || sheet.Rule.Mode != "record" {
+			return plan, apiError{400, "混合排版要求上方按记录扩列，下方独立扩行"}
 		}
-		if err := report.WriteDetailWorkbook(book, sheet.Name, *detail, fields, records, sheet.Width, sheet.Height); err != nil {
-			return plan, err
-		}
-		shift.BandFrom, shift.BandUntil = detail.Start, detail.End
-		shift.ExtraRows = (len(records) - 1) * (detail.End - detail.Start + 1)
-	} else {
+	}
+	if sheet.Rule.Mode != "" || detail == nil {
 		plan, err = report.WriteColumnWorkbook(book, sheet.Name, sheet.Rule, fields, records, sheet.Width, sheet.Height)
 		if err != nil {
 			return plan, err
@@ -228,11 +243,47 @@ func writeReportSheet(book *excelize.File, sheet columnReportSheet, fields []str
 		if sheet.Rule.Mode == "block" {
 			shift.ColumnBlockWidth = sheet.Rule.BlockWidth
 		}
-		shift.InsertAfter, _, _ = excelize.CellNameToCoordinates(sheet.Rule.End)
+		shift.InsertAfter = right
 		shift.ExtraColumns = plan.Width - sheet.Width
 		if err := report.WriteColumnScalars(book, sheet.Name, sheet.Rule, sheet.Scalars, fields, records, sheet.Width, sheet.Height, shift.ExtraColumns); err != nil {
 			return plan, err
 		}
 	}
+	if detail != nil {
+		width := sheet.Width
+		if hybrid {
+			width = plan.Width
+		}
+		if err := report.WriteDetailWorkbook(book, sheet.Name, *detail, fields, records, width, sheet.Height); err != nil {
+			return plan, err
+		}
+		rows := report.ConditionShift{BandFrom: detail.Start, BandUntil: detail.End, ExtraRows: (len(records) - 1) * (detail.End - detail.Start + 1)}
+		if !hybrid {
+			shift = rows
+		} else {
+			var upper, lower []report.ReportCondition
+			for _, rule := range sheet.Conditions {
+				start, end, ok := strings.Cut(rule.Range, ":")
+				if !ok {
+					end = start
+				}
+				_, top, e1 := excelize.CellNameToCoordinates(start)
+				_, bottom, e2 := excelize.CellNameToCoordinates(end)
+				if e1 != nil || e2 != nil || top <= matrixEnd && bottom > matrixEnd {
+					return plan, apiError{400, "请分别设置上方和下方区域的条件格式"}
+				}
+				if bottom <= matrixEnd {
+					upper = append(upper, rule)
+				} else {
+					lower = append(lower, rule)
+				}
+			}
+			if err := report.WriteReportConditions(book, sheet.Name, lower, rows, sheet.Width, sheet.Height); err != nil {
+				return plan, err
+			}
+			sheet.Conditions = upper
+		}
+	}
+
 	return plan, report.WriteReportConditions(book, sheet.Name, sheet.Conditions, shift, sheet.Width, sheet.Height)
 }

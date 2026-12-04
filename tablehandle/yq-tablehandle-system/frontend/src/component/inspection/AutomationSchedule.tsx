@@ -15,7 +15,7 @@ import AutomationJobs from './AutomationJobs';
 const base = FETCH_URLS.automation;
 const factoryField = 'factory_code';
 type Principal = { name: string; manage: boolean; factories: string[] };
-type Rules = { timeField: string; factories: string[]; splitFields: string[]; sheets: RuleSheet[]; filters: { key: string; value: string }[] };
+type Rules = { replayMonth?:string; frequency?:string; weekday?:number; take?:number; timeField: string; factories: string[]; splitFields: string[]; sheets: RuleSheet[]; filters: { key: string; value: string }[] };
 type Schedule = { enabled: boolean; scheduleVersion: number; nextAt: string; dailyTime: string; windowHours: number; rules: Rules };
 type Preview = {
  discovery?: Discovery;
@@ -29,7 +29,7 @@ type Preview = {
 
 const dateTime = (value: string) => new Date(value).toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai', hour12: false });
 
-export default function AutomationSchedule({ resultsOnly = false }: {resultsOnly?:boolean}) {
+export default function AutomationSchedule({ resultsOnly = false }: { resultsOnly?: boolean }) {
   const request = useContext(RequestContext);
   const [actor, setActor] = useState<Principal>();
   const [templateSearch,setTemplateSearch]=useState('');
@@ -46,7 +46,7 @@ export default function AutomationSchedule({ resultsOnly = false }: {resultsOnly
     return () => { active = false; };
   }, [request]);
   useEffect(() => {
-    if (!actor?.manage || resultsOnly) return;
+    if (resultsOnly || !actor?.manage) return;
     let active = true;
     void request<SourceMeta>('/api/inspections/meta', {}).then(meta => {
       if (active) setSource(meta);
@@ -85,8 +85,8 @@ export default function AutomationSchedule({ resultsOnly = false }: {resultsOnly
     }
   }
 
-  return <section className="desk-panel" aria-label={resultsOnly ? "拆表报表记录" : "自动巡检计划"}>
-    <h2>{resultsOnly ? "拆表报表记录" : "自动巡检计划"}</h2>
+  return <section className="desk-panel" aria-label={resultsOnly ? "自动生成记录" : "自动巡检计划"}>
+    <h2>{resultsOnly ? "报表记录" : "自动巡检计划"}</h2>
     {error && <Alert type="error" showIcon message={error} />}
     {!actor ? <Form layout="vertical" onFinish={({ token }) => {
       setError('');
@@ -107,8 +107,8 @@ export default function AutomationSchedule({ resultsOnly = false }: {resultsOnly
         </Form.Item></Form>
         {template && source && <PlanForm key={template.id} actor={actor} draft={template} fields={source.fields} sheets={sheets} initial={schedule} />}
         {template && <AutomationJobs key={template.id} templateId={template.id} />}
-      </> }, { key: 'results', label: '生成结果', children: <AutomationResults factories={actor.factories} /> }]} />
-        : <AutomationResults factories={actor.factories} />}
+      </> }, { key: 'results', label: '生成结果', children: <AutomationResults canDelete={actor.manage} factories={actor.factories} /> }]} />
+        : <AutomationResults canDelete={actor.manage} factories={actor.factories} />}
     </>}
   </section>;
 }
@@ -118,9 +118,13 @@ function PlanForm({ actor, draft, fields, sheets, initial }: {
 }) {
   const request = useContext(RequestContext);
   const [schedule, setSchedule] = useState(initial);
-  const [timeField, setTimeField] = useState(initial?.rules.timeField ?? 'first_exec_time');
-  const [dailyTime, setDailyTime] = useState(initial?.dailyTime ?? '08:00');
+  const [timeField, setTimeField] = useState(initial?.rules.timeField ?? 'pkg_plan_start_time');
+  const [dailyTime, setDailyTime] = useState(initial?.dailyTime ?? '02:30');
   const [windowHours, setWindowHours] = useState<number | null>(initial?.windowHours ?? 24);
+  const [frequency,setFrequency]=useState(initial?.rules.frequency??'daily');
+  const [weekday,setWeekday]=useState(initial?.rules.weekday??1);
+  const [replayMonth,setReplayMonth]=useState(initial?.rules.replayMonth??'');
+  const [take,setTake]=useState(initial?.rules.take??20);
   const [factories, setFactories] = useState(initial?.rules.factories ?? []);
   const [splitFields, setSplitFields] = useState(initial?.rules.splitFields.filter(key => key !== factoryField) ?? []);
   const [preview, setPreview] = useState<Preview>();
@@ -140,7 +144,7 @@ function PlanForm({ actor, draft, fields, sheets, initial }: {
     setBusy(true);
     setError('');
     try {
-      const rules = { timeField, factories: coveredFactories, splitFields: draft.splitFields?.length ? draft.splitFields : [factoryField, ...splitFields], sheets, filters };
+      const rules = { timeField, frequency, weekday, replayMonth, take, factories: coveredFactories, splitFields: draft.splitFields?.length ? draft.splitFields : [factoryField, ...splitFields], sheets, filters };
       const input = { templateCode: draft.id, templateVersion: draft.version, scheduleVersion: schedule?.scheduleVersion ?? 0,
         dailyTime, windowHours, enabled: action !== 'disable', rules };
       if (action === 'trigger') {
@@ -163,14 +167,19 @@ function PlanForm({ actor, draft, fields, sheets, initial }: {
     {!sheets.length && <Alert type="warning" showIcon message="请先在模板校对中配置并保存动态列或纵向明细区。" />}
     {error && <Alert type="error" showIcon message={error} />}
     <Form layout="vertical">
+      <h3>生成周期</h3>
+      <Form.Item required label="频率"><Select aria-required="true" aria-label="频率" value={frequency} options={[{label:'每天',value:'daily'},{label:'每 12 小时',value:'halfDay'},{label:'每周',value:'weekly'}]} onChange={value=>{setFrequency(value);setPreview(undefined)}}/></Form.Item>
+      {frequency==='weekly' && <Form.Item required label="触发星期"><Select aria-required="true" aria-label="触发星期" value={weekday} options={['日','一','二','三','四','五','六'].map((day,value)=>({label:'星期'+day,value}))} onChange={value=>{setWeekday(value);setPreview(undefined)}}/></Form.Item>}
       <Form.Item required label="取数时间字段"><Select aria-required="true" aria-label="取数时间字段" value={timeField} onChange={value => { setTimeField(value); setPreview(undefined); }}
         options={fields.filter(field => field.key !== 'stat_date' && (field.key.endsWith('_time') || field.key.endsWith('_at')))
           .map(field => ({ value: field.key, label: field.label }))} /></Form.Item>
       <Space wrap>
-        <Form.Item required label="每天触发时刻（北京时间）"><Input aria-required="true" aria-label="每天触发时刻" type="time" step={60}
+        <Form.Item required label="触发时刻（北京时间）"><Input aria-required="true" aria-label="每天触发时刻" type="time" step={60}
           value={dailyTime} onChange={event => { setDailyTime(event.target.value); setPreview(undefined); }} /></Form.Item>
-        <Form.Item required label="取触发前小时数"><InputNumber aria-required="true" aria-label="取触发前小时数" min={1} precision={0} value={windowHours}
-          onChange={value => { setWindowHours(value); setPreview(undefined); }} /></Form.Item>
+        {!replayMonth && <Form.Item required label="取触发前小时数"><InputNumber aria-required="true" aria-label="取触发前小时数" min={1} precision={0} value={windowHours}
+          onChange={value => { setWindowHours(value); setPreview(undefined); }} /></Form.Item>}
+        <Form.Item label="历史回放月份（留空按触发时间取数）"><Input type="month" aria-label="历史回放月份" value={replayMonth} onChange={e=>{setReplayMonth(e.target.value);setPreview(undefined)}}/></Form.Item>
+        <Form.Item required label="每次截取条数"><InputNumber aria-required="true" aria-label="每次截取条数" min={1} max={20} precision={0} value={take} onChange={n=>{setTake(n??20);setPreview(undefined)}}/></Form.Item>
       </Space>
       <Form.Item label="覆盖工厂"><Select allowClear showSearch optionFilterProp="label" placeholder="全部工厂" aria-label="覆盖工厂" mode="multiple" value={factories}
         options={actor.factories.map(value => ({ value, label: resultFactoryCatalog[value] ? `${resultFactoryCatalog[value].name}（${value}）` : value }))} onChange={values => { setFactories(values); setPreview(undefined); }} /></Form.Item>

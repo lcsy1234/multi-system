@@ -21,25 +21,23 @@ test('拆表字段从模板保存至执行，逐本导出核对 24 个组合', {
     await page.goto(base+'/#online-report');
     await page.getByRole('row').filter({hasText:id}).getByRole('button',{name:'编辑',exact:true}).click();
     await page.getByRole('button',{name:'自动拆表项',exact:true}).click();
-    const selector=page.getByRole('combobox',{name:'拆表字段'});
     const dialog=page.getByRole('dialog',{name:'自动拆表项'});
     assert.equal(await dialog.getByRole('checkbox').count(),0);
     const meta = await (await page.request.post(base+'/api/inspections/meta',{data:{}})).json();
     const labels = Object.fromEntries(meta.fields.map(({key,label}) => [key,label]));
-    for (const key of ['factory_name','line_name']) {
-      await selector.fill(key);
-      await dialog.getByText(labels[key]+' · '+key,{exact:true}).waitFor();
-    }
     for (const key of ['factory_code','line_code','sku_codes']) {
+      await dialog.getByRole('button',{name:'添加级联组'}).click();
+      const selector=dialog.getByRole('searchbox').last();
+      await selector.click();
       await selector.fill(key);
-      await dialog.locator('.ant-select-item-option-content').filter({hasText:key}).click();
-      await dialog.getByRole('button',{name:'添加筛选项'}).click();
-      assert.equal(await dialog.getByRole('listitem').count(),['factory_code','line_code','sku_codes'].indexOf(key)+1);
+      await dialog.getByRole('region').last().getByRole('button',{name:new RegExp(key+'$')}).click();
     }
     await page.getByRole('button',{name:'保存拆表字段'}).click();
     await page.locator('p:visible').getByText('已保存拆表字段',{exact:true}).waitFor();
     await page.getByRole('button',{name:'自动拆表项',exact:true}).click();
-    assert.deepEqual(await dialog.locator('li strong').allTextContents(),['factory_code','line_code','sku_codes'].map(key => labels[key]));
+    assert.equal(await dialog.getByRole('region').count(),3);
+    for (const [index,key] of ['factory_code','line_code','sku_codes'].entries())
+      await dialog.getByRole('region').nth(index).getByText(labels[key]+' · '+key,{exact:true}).waitFor();
     await dialog.getByRole('button',{name:/取.*消/}).click();
     const login=await page.request.post(base+'/api/automation/session',{data:{token:process.env.DISCOVERY_TEST_TOKEN}});
     assert.equal(login.status(),200);

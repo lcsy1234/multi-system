@@ -10,6 +10,7 @@ type Scalar = { field?: string; text?: string };
 export type RuleSheet = {
   name: string;
   width: number;
+  columnWidths?: Record<number, number>;
   height: number;
   rule?: ColumnLayout;
   conditions?: FormatRule[];
@@ -22,7 +23,7 @@ export function automationSheets(draft: TemplateDraft, views: SheetView[]): Rule
   return views.flatMap<RuleSheet>(sheet => {
     const computed: Record<string, string> = {};
     const shape = {
-      name: sheet.name, width: sheet.widths.length, height: sheet.rows.length,
+      name: sheet.name, columnWidths: draft.columnWidths?.[sheet.name], width: sheet.widths.length, height: sheet.rows.length,
       conditions: draft.conditions?.[sheet.name], computed,
     };
     const fieldFor = (address: string, field: CellBinding | undefined) => {
@@ -75,15 +76,31 @@ export function automationSheets(draft: TemplateDraft, views: SheetView[]): Rule
       }
       for (const [row, text] of matrix.lines) scalars[`A${row}`] = { text };
       const last = Math.max(...matrix.lines.keys());
+      const band = draft.detailBands?.[sheet.name];
+      const offset = detailRowNumber({ ...sheet, rows: sheet.rows.slice(last) }, edits);
+      const start = band?.start ?? (offset ? last + offset : 0);
+      let detail: RuleSheet['detail'];
+      if (start) {
+        const targets = bindingTargets(sheet, Object.keys(source), edits);
+        const bindings: Record<string, string> = {};
+        for (const [label, field] of Object.entries(source)) {
+          if (coords(label).row <= last) continue;
+          const target = targets.get(label);
+          if (!target || bindings[target]) throw Error(`${sheet.name} ${label}：请配置唯一的明细填报位置`);
+          bindings[target] = fieldFor(target, field);
+        }
+        detail = { start, end: band?.end ?? start, bindings,
+          edits: Object.fromEntries(Object.entries(edits).filter(([address]) => coords(address).row > last)) };
+      }
       for (const [address, text] of Object.entries(edits)) {
-        if (coords(address).row > last) scalars[address] = { text };
+        if (!detail && coords(address).row > last) scalars[address] = { text };
       }
       return [{
-        ...shape, scalars,
+        ...shape, scalars, detail,
         rule: {
           mode: 'record',
           start: `A${matrix.header}`,
-          end: `${colName(matrix.times.length + 1)}${last}`,
+          end: `${colName(detail ? shape.width : matrix.times.length + 1)}${last}`,
           header: fieldFor(matrix.times[0], matrix.times.map(address => source[address]).find(Boolean)),
           item: '', value: '',
           lines: Object.fromEntries([...matrix.lines.keys()].map(row => [

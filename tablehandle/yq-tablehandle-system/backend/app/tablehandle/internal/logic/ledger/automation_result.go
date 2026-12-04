@@ -98,6 +98,24 @@ func automationResultScope(factories []string) (string, []any) {
 	return " AND i.factory IN (" + allowed + ") AND NOT EXISTS (SELECT 1 FROM auto_item_tag t WHERE " + automationTagMatches + " AND t.kind='scope' AND t.value NOT IN (" + allowed + "))", args
 }
 
+func (s Store) DeleteAutomationResult(ctx context.Context, factories []string, jobID, groupKey, actor string) error {
+	if len(factories) == 0 {
+		return sql.ErrNoRows
+	}
+	scope, args := automationResultScope(factories)
+	args = append(args, jobID, groupKey, actor)
+	query := fmt.Sprintf("WITH target AS (SELECT i.id FROM auto_item i WHERE i.is_deleted=false"+scope+" AND i.job_code=$%d AND i.group_key=$%d) UPDATE auto_item SET is_deleted=true, updated_at=CURRENT_TIMESTAMP, updated_name=$%d, version=version+1 WHERE is_deleted=false AND id IN (SELECT id FROM target)", len(args)-2, len(args)-1, len(args))
+	result, err := s.DB.ExecContext(ctx, query, args...)
+	if err != nil {
+		return err
+	}
+	count, err := result.RowsAffected()
+	if err == nil && count == 0 {
+		return sql.ErrNoRows
+	}
+	return err
+}
+
 func (s Store) ListAutomationResults(ctx context.Context, factories []string, query AutomationResultsQuery) (AutomationResultsPage, error) {
 	glog.Infof(ctx, "查询授权工厂的自动报表")
 	result := AutomationResultsPage{Items: []AutomationResult{}}

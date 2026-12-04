@@ -144,23 +144,29 @@ func (s Store) QueueDueSchedule(ctx context.Context, now time.Time) (*Automation
 	defer tx.Rollback()
 	var schedule AutomationSchedule
 	var hours int
-	err = tx.QueryRowContext(ctx, `SELECT s.template_code,s.release_code,s.next_at,s.version,r.window_hours
+	var rawRules []byte
+	err = tx.QueryRowContext(ctx, `SELECT s.template_code,s.release_code,s.next_at,s.version,r.window_hours,r.rules
 		FROM auto_schedule s JOIN auto_release r ON r.code=s.release_code
 		WHERE s.enabled AND s.next_at <= $1 AND s.is_deleted=false AND r.is_deleted=false
-		ORDER BY s.next_at,s.template_code LIMIT 1`, now).Scan(&schedule.TemplateCode, &schedule.ReleaseID, &schedule.NextAt, &schedule.Version, &hours)
+		ORDER BY s.next_at,s.template_code LIMIT 1`, now).Scan(&schedule.TemplateCode, &schedule.ReleaseID, &schedule.NextAt, &schedule.Version, &hours, &rawRules)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
 	if err != nil {
 		return nil, err
 	}
-	from, until, err := report.ScheduledWindow(schedule.NextAt.UTC(), hours)
+	var timing report.TriggerRules
+	if err = json.Unmarshal(rawRules, &timing); err != nil {
+		return nil, err
+	}
+	planned := schedule.NextAt.UTC()
+	from, until, err := timing.Window(planned, hours)
 	if err != nil {
 		return nil, err
 	}
-	next := until.Add(24 * time.Hour)
+	next := planned.Add(timing.Interval())
 	changed, err := tx.ExecContext(ctx, `UPDATE auto_schedule SET next_at=$1,updated_at=CURRENT_TIMESTAMP
-		WHERE template_code=$2 AND version=$3 AND enabled AND next_at=$4 AND is_deleted=false`, next, schedule.TemplateCode, schedule.Version, until)
+		WHERE template_code=$2 AND version=$3 AND enabled AND next_at=$4 AND is_deleted=false`, next, schedule.TemplateCode, schedule.Version, planned)
 	if err = requireScheduleChange(changed, err); err != nil {
 		return nil, err
 	}
@@ -168,7 +174,7 @@ func (s Store) QueueDueSchedule(ctx context.Context, now time.Time) (*Automation
 	if err != nil {
 		return nil, err
 	}
-	job := &AutomationJob{ID: id.String(), ReleaseID: schedule.ReleaseID, PlannedAt: until, From: from, Until: until, State: consts.ReportJobPending}
+	job := &AutomationJob{ID: id.String(), ReleaseID: schedule.ReleaseID, PlannedAt: planned, From: from.UTC(), Until: until.UTC(), State: consts.ReportJobPending}
 	_, err = tx.ExecContext(ctx, `INSERT INTO auto_job(code,release_code,scheduled_at,start_at,end_at,generation,state)
 		VALUES($1,$2,$3,$4,$5,0,$6)`, job.ID, job.ReleaseID, job.PlannedAt, job.From, job.Until, job.State)
 	if err != nil {
@@ -222,7 +228,9 @@ func (s Store) claimAutomationPhase(ctx context.Context, now time.Time, lease ti
 func (s Store) QueueManualInspection(ctx context.Context, input SchedulePublication, key, actor string) (AutomationJob, error) {
 	glog.Infof(ctx, "登记手动巡检批次")
 	planned := input.NextAt.UTC()
-	from, until, err := report.ScheduledWindow(planned, input.WindowHours)
+	var timing report.TriggerRules
+ if err:=json.Unmarshal(input.Rules,&timing); err!=nil{return AutomationJob{},err}
+ from, until, err := timing.Window(planned, input.WindowHours)
 	if err != nil {
 		return AutomationJob{}, err
 	}
@@ -249,7 +257,7 @@ func (s Store) QueueManualInspection(ctx context.Context, input SchedulePublicat
 			return AutomationJob{}, Conflict
 		}
 	} else {
-		_, err = tx.ExecContext(ctx, `INSERT INTO auto_job(code,release_code,scheduled_at,start_at,end_at,generation,state,created_name) VALUES($1,$1,$2,$3,$4,0,$5,$6)`, id, until, from, until, consts.ReportJobPending, actor)
+		_, err = tx.ExecContext(ctx, `INSERT INTO auto_job(code,release_code,scheduled_at,start_at,end_at,generation,state,created_name) VALUES($1,$1,$2,$3,$4,0,$5,$6)`, id, planned, from, until, consts.ReportJobPending, actor)
 		if err != nil {
 			return AutomationJob{}, err
 		}

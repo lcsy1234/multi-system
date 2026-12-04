@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"github.com/gogf/gf/v2/os/glog"
 	"github.com/mattn/go-sqlite3"
+	"multi-system/yq-tablehandle-system/backend/app/tablehandle/internal/logic/report"
 	"strings"
 	"time"
 )
@@ -214,16 +215,32 @@ func (s Store) Template(ctx context.Context, id string) (Template, error) {
 }
 func (s Store) Save(ctx context.Context, item Template, original []byte, actor string, create bool) (int, error) {
 	glog.Infof(ctx, "report ledger Save")
-	var split struct{ SplitFields []string }
+	var split struct {
+		SplitFields, CascadeFields, SplitParents []string
+		ActualOnly                               bool
+	}
 	if err := json.Unmarshal(item.Config, &split); err != nil {
 		return 0, InvalidClassification
 	}
 	seen := map[string]bool{}
+	if split.SplitParents != nil {
+		if _, err := report.SplitPaths(split.SplitFields, split.SplitParents); err != nil {
+			return 0, InvalidClassification
+		}
+	} else if split.ActualOnly {
+		return 0, InvalidClassification
+	}
 	for _, key := range split.SplitFields {
 		if strings.TrimSpace(key) == "" || seen[key] {
 			return 0, InvalidClassification
 		}
 		seen[key] = true
+	}
+	for _, key := range split.CascadeFields {
+		if !seen[key] {
+			return 0, InvalidClassification
+		}
+		delete(seen, key)
 	}
 	now := time.Now().UTC().Format(time.RFC3339Nano)
 	if create {

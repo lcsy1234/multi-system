@@ -1,6 +1,7 @@
 import { templateNames } from '../../utils/reportTemplateNames';
 import GroupReportTabs from './GroupReportTabs';
 import { groupReportRows } from '../../utils/groupReportRows';
+import { automationSheets } from '../../utils/automationSheets';
 import { useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { RequestContext } from '../../service';
 import { FETCH_URLS } from '../../config.url.tablehandle';
@@ -25,6 +26,7 @@ import styles from './TemplateWorkbench.module.less';
 import { Button, Modal, Select, Space } from 'antd';
 import {
   bindingTargets,
+  normalizeReportMarker,
   coords,
   colName,
   exportWorkbook,
@@ -91,14 +93,16 @@ export default function TemplateWorkbench({
     setPreviewMode(mode);
   }
   type Output = GeneratedReport & {
-    dimensions?: string[]; count: number; query?: SourceSelection['appliedQuery'];
+    dimensions?: string[];
+    count: number;
+    query?: SourceSelection['appliedQuery'];
     meta: { id: string; filled: number; factories: string[]; lines: string[] };
   };
   const [outputs, setOutputs] = useState<Output[]>();
   const [activeGroup, setActiveGroup] = useState(0);
   const report = outputs?.[activeGroup];
   const generation = useRef(0);
-  useEffect(() => () => outputs?.forEach(item => URL.revokeObjectURL(item.url)), [outputs]);
+  useEffect(() => () => outputs?.forEach((item) => URL.revokeObjectURL(item.url)), [outputs]);
   const [reportIndex, setReportIndex] = useState(0);
   const [library, setLibrary] = useState<{ id: string; name: string }[]>([]);
   const [draft, setDraft] = useState<TemplateDraft>();
@@ -118,7 +122,8 @@ export default function TemplateWorkbench({
   const [reportError, setReportError] = useState('');
   const resultPanel = useRef<HTMLElement>(null);
   useEffect(() => {
-    generation.current++; setOutputs(undefined);
+    generation.current++;
+    setOutputs(undefined);
     setAccepted(false);
     setReportError('');
   }, [selection, draft, take, sessionLayouts]);
@@ -130,7 +135,12 @@ export default function TemplateWorkbench({
     () =>
       originalSheets.map((sheet) => {
         const widths = draft?.columnWidths?.[sheet.name];
-        return widths ? { ...sheet, widths: sheet.widths.map((width, index) => widths[index + 1] ?? width) } : sheet;
+        return widths
+          ? {
+              ...sheet,
+              widths: sheet.widths.map((width, index) => widths[index + 1] ?? width),
+            }
+          : sheet;
       }),
     [originalSheets, draft?.columnWidths],
   );
@@ -151,7 +161,10 @@ export default function TemplateWorkbench({
       else
         exportWorkbook(
           draft.original,
-          sheets.map((sheet) => ({ ...sheet, conditions: draft.conditions?.[sheet.name] })),
+          sheets.map((sheet) => ({
+            ...sheet,
+            conditions: draft.conditions?.[sheet.name],
+          })),
           {},
           draft.edits,
           draft.columnWidths,
@@ -173,7 +186,10 @@ export default function TemplateWorkbench({
     [dirty, setDirty] = useState(false);
   const [edit, setEdit] = useState<{ address: string; text: string }>(),
     [notice, setNotice] = useState('');
-  const [columnToDelete, setColumnToDelete] = useState<{ sheet: string; column: string }>();
+  const [columnToDelete, setColumnToDelete] = useState<{
+    sheet: string;
+    column: string;
+  }>();
   const [columnError, setColumnError] = useState('');
   async function display(next: TemplateDraft) {
     const parsed = await openSheets(next.original);
@@ -184,7 +200,8 @@ export default function TemplateWorkbench({
     setIndex(0);
     setPreviewMode('draft');
     setShowData(false);
-    generation.current++; setOutputs(undefined);
+    generation.current++;
+    setOutputs(undefined);
     setEdit(undefined);
     setDirty(false);
   }
@@ -225,18 +242,32 @@ export default function TemplateWorkbench({
   }
   async function registerReport(item: Output) {
     if (!draft?.version || dirty || !selection) throw Error('请先保存当前模板，再保存报表');
-    const {id, filled, factories, lines} = item.meta;
+    const { id, filled, factories, lines } = item.meta;
     const classification = draft.classification;
     const names = classification
-      ? templateNames((await request<{name: string}>(`${FETCH_URLS.templates}/${encodeURIComponent(classification.parentId)}`)).name,
-          (classification.conditions ?? [classification]).map(part => part.label || part.value))
+      ? templateNames(
+          (await request<{ name: string }>(`${FETCH_URLS.templates}/${encodeURIComponent(classification.parentId)}`))
+            .name,
+          (classification.conditions ?? [classification]).map((part) => part.label || part.value),
+        )
       : templateNames(draft.name, item.dimensions ?? []);
     await request(FETCH_URLS.runs, {
-      id, filled, name: item.name, templateId: draft.id, version: draft.version, source: selection.meta.name,
+      id,
+      filled,
+      name: item.name,
+      templateId: draft.id,
+      version: draft.version,
+      source: selection.meta.name,
       take: item.dimensions ? item.count : matrixMode || detailMode || dynamic ? take : null,
-      filters: { ...item.query, templateNames: names, factories, lines, sourceId: selection.meta.id,
-        labels: Object.fromEntries(selection.meta.fields.map(field => [field.key, field.label])),
-        record: item.dimensions ? undefined : selection.row?.code },
+      filters: {
+        ...item.query,
+        templateNames: names,
+        factories,
+        lines,
+        sourceId: selection.meta.id,
+        labels: Object.fromEntries(selection.meta.fields.map((field) => [field.key, field.label])),
+        record: item.dimensions ? undefined : selection.row?.code,
+      },
     });
   }
   async function adopt() {
@@ -467,7 +498,8 @@ export default function TemplateWorkbench({
         )
           throw Error(`${sheet.name}：多个行含明细变量，请在「绑定变量」指定一条记录的完整明细区`);
         if (
-          !splitFields?.length && detailRows.get(sheet.name) &&
+          !splitFields?.length &&
+          detailRows.get(sheet.name) &&
           (sheet.rows.length + Math.max(0, target - 1) * (band ? band.end - band.start + 1 : 1)) * sheet.widths.length >
             12000
         )
@@ -475,8 +507,9 @@ export default function TemplateWorkbench({
       }
     }
     const prefix = bounded ? await recordPrefix(selection, target, selection.loadRows) : selection;
-    const groups = splitFields?.length ? groupReportRows(selection, prefix.rows, splitFields) :
-      [{ dimensions: undefined, selection }];
+    const groups = splitFields?.length
+      ? groupReportRows(selection, prefix.rows, splitFields, draft.cascadeFields, draft.splitParents, draft.actualOnly)
+      : [{ dimensions: undefined, selection }];
     const ready: Output[] = [];
     let published = false;
     try {
@@ -494,14 +527,36 @@ export default function TemplateWorkbench({
           }
         }
         const records = group.dimensions ? group.selection.rows : prefix.rows;
-        const all = group.dimensions ? group.selection : online ? prefix :
-          {count: selection.count, rows: prefix.rows.slice(0, reportRecordLimit)};
+        const all = group.dimensions
+          ? group.selection
+          : online
+            ? prefix
+            : {
+                count: selection.count,
+                rows: prefix.rows.slice(0, reportRecordLimit),
+              };
         const { values, missing, result, actual } = await renderBatch(
-          sheets, draft, group.selection, records, all, online ? take ?? reportRecordLimit : reportRecordLimit);
+          sheets,
+          draft,
+          group.selection,
+          records,
+          all,
+          online ? (take ?? reportRecordLimit) : reportRecordLimit,
+        );
         if ((matrixMode || detailMode) && !all.count) result.notes.push('无匹配明细');
         if (!online && matrixMode && all.count > reportRecordLimit)
           result.notes.push(`动态列命中 ${all.count} 条，本次仅填入前 ${reportRecordLimit} 条。`);
-        const output = await exportBatch(draft, group.selection, records, result, values, missing, valid, actual, group.dimensions);
+        const output = await exportBatch(
+          draft,
+          group.selection,
+          records,
+          result,
+          values,
+          missing,
+          valid,
+          actual,
+          group.dimensions,
+        );
         if (output) ready.push(output);
       }
       if (!valid()) return;
@@ -511,7 +566,7 @@ export default function TemplateWorkbench({
       setOutputs(ready);
       if (!online && ready.length) downloadFile(ready[0].url, ready[0].name);
     } finally {
-      if (!published) ready.forEach(item => URL.revokeObjectURL(item.url));
+      if (!published) ready.forEach((item) => URL.revokeObjectURL(item.url));
     }
   }
   async function renderBatch(
@@ -611,10 +666,33 @@ export default function TemplateWorkbench({
             values[sheet.name][address] = template.replace(/\{[^{}]+\}/g, () => [...unique].join('、'));
             if (!unique.size) missing.push(`${sheet.name} ${address}`);
           }
-        rendered.set(
-          sheet.name,
-          fillInspectionMatrix(sheet, layout, all.rows, fields, values[sheet.name], missing, resolveBinding),
+        const upper = fillInspectionMatrix(
+          sheet,
+          layout,
+          all.rows,
+          fields,
+          values[sheet.name],
+          missing,
+          resolveBinding,
         );
+        const combined = automationSheets(draft, [sheet])[0]?.detail;
+        if (combined && all.rows.length) {
+          const lowerFields = new Map(
+            Object.entries(fields).filter(([address]) => coords(address).row > Math.max(...layout.lines.keys())),
+          );
+          const lower = fillDetailRows(
+            upper,
+            combined.start,
+            all.rows,
+            values[sheet.name],
+            lowerFields,
+            resolveBinding,
+            missing,
+            combined.end,
+          );
+          rendered.set(sheet.name, lower.sheet);
+          values[sheet.name] = lower.values;
+        } else rendered.set(sheet.name, upper);
         continue;
       }
       const seen = new Set<string>();
@@ -649,7 +727,12 @@ export default function TemplateWorkbench({
       (sheet) => rendered.get(sheet.name) ?? result.sheets.find((item) => item.name === sheet.name)!,
     );
     result.notes.push(...columnNotes);
-    return { result, values, missing, actual: [...used.values()].reduce((sum, count) => sum + count, 0) };
+    return {
+      result,
+      values,
+      missing,
+      actual: [...used.values()].reduce((sum, count) => sum + count, 0),
+    };
   }
   const [sample, setSample] = useState<ConditionSample>();
   const [sampleError, setSampleError] = useState('');
@@ -664,7 +747,10 @@ export default function TemplateWorkbench({
         queryRow: async (key: string, value: string, size = sampleRows.length, offset = 0) => {
           const pos = selection.meta.fields.findIndex((field) => field.key === key);
           const rows = sampleRows.filter((row) => row.values[pos] === value);
-          return { rows: rows.slice(offset, offset + size), count: rows.length };
+          return {
+            rows: rows.slice(offset, offset + size),
+            count: rows.length,
+          };
         },
       };
       renderBatch([view], draft, local, sampleRows, batch, sampleRows.length).then(
@@ -683,7 +769,7 @@ export default function TemplateWorkbench({
               ),
             );
             setSample(columnConditionSample(view, rendered, values[view.name], layout.start, layout.end, columns));
-          } else if (online && matrix) {
+          } else if (online && matrix && !rendered.detailExpansion) {
             const columns = [
               2,
               ...Object.entries(rendered.repeatedCells ?? {})
@@ -719,14 +805,24 @@ export default function TemplateWorkbench({
     values: Record<string, Record<string, string>>,
     missing: string[],
     current: () => boolean,
-    actual: number, dimensions?: string[],
+    actual: number,
+    dimensions?: string[],
   ) {
     let original = draft.columnWidths
       ? await exportWorkbook(draft.original, originalSheets, {}, undefined, draft.columnWidths)
       : draft.original;
     const backendLayouts = { ...layouts };
+    const matrixSheets = sheets.filter((sheet) => matrices.get(sheet.name));
+    const hybrid = Object.fromEntries(
+      automationSheets(draft, matrixSheets)
+        .filter((sheet) => sheet.rule && sheet.detail)
+        .map((sheet) => [sheet.name, sheet]),
+    );
     const backendFields = [...selection.meta.fields];
-    const backendRecords = detailRecords.map((record) => ({ ...record, values: [...record.values] }));
+    const backendRecords = detailRecords.map((record) => ({
+      ...record,
+      values: [...record.values],
+    }));
     for (const sheet of sheets) {
       const matrix = matrices.get(sheet.name);
       if (!matrix || backendLayouts[sheet.name]) continue;
@@ -760,13 +856,14 @@ export default function TemplateWorkbench({
           : undefined;
       original = await generateColumnWorkbook(
         request,
-        draft.original,
+        original,
         sheets,
         backendLayouts,
         backendFields,
         backendRecords,
         serverSource,
         draft.conditions,
+        hybrid,
       );
       const generatedSheets = await openSheets(original);
       result.sheets = result.sheets.map((sheet) =>
@@ -775,6 +872,10 @@ export default function TemplateWorkbench({
       for (const sheet of sheets) {
         const rule = backendLayouts[sheet.name];
         if (!rule) continue;
+        if (hybrid[sheet.name]) {
+          values[sheet.name] = {};
+          continue;
+        }
         const first = coords(rule.start),
           last = coords(rule.end);
         const added =
@@ -808,13 +909,21 @@ export default function TemplateWorkbench({
     }
     result.sheets = result.sheets.map((sheet, index) => {
       const layout = online && backendLayouts[sheet.name];
-      if (layout && layout.mode === 'block') return sheet;
+      if (hybrid[sheet.name] || (layout && layout.mode === 'block')) return sheet;
       const insert = layout
-        ? { after: coords(layout.end).col, extra: Math.max(0, sheet.widths.length - sheets[index].widths.length) }
+        ? {
+            after: coords(layout.end).col,
+            extra: Math.max(0, sheet.widths.length - sheets[index].widths.length),
+          }
         : undefined;
-      return { ...sheet, conditions: expandConditions(draft.conditions?.[sheet.name] ?? [], sheet, insert) };
+      return {
+        ...sheet,
+        conditions: expandConditions(draft.conditions?.[sheet.name] ?? [], sheet, insert),
+      };
     });
-    const blob = await exportWorkbook(original, result.sheets, values);
+    const blob = sheets.every((sheet) => hybrid[sheet.name])
+      ? original
+      : await exportWorkbook(original, result.sheets, values);
     if (!current()) return;
     const url = URL.createObjectURL(blob);
     const tagValues = (key: string) => {
@@ -822,13 +931,30 @@ export default function TemplateWorkbench({
       const records = matrixMode || detailMode || dynamic ? detailRecords : selection.row ? [selection.row] : [];
       return [...new Set(records.map((record) => record.values[column]).filter(Boolean))];
     };
-    const meta = { id: crypto.randomUUID(), filled: actual, factories: tagValues('factory_code'), lines: tagValues('line_code') };
+    const meta = {
+      id: crypto.randomUUID(),
+      filled: actual,
+      factories: tagValues('factory_code'),
+      lines: tagValues('line_code'),
+    };
     const code = selection.row?.code ?? '筛选结果';
-    const suffix = dimensions?.map(value => (value || '空值').replace(/[\\/:*?"<>|]/g, '_')).join('-') ?? code;
+    const suffix = dimensions?.map((value) => (value || '空值').replace(/[\\/:*?"<>|]/g, '_')).join('-') ?? code;
     const name = `${draft.name.replace(/\.xlsx$/i, '')}-${suffix}.xlsx`;
-    return {name, code, url, dimensions, meta, count: detailRecords.length, query: selection.appliedQuery,
-      date: sourceDay(selection.row?.values[selection.meta.fields.findIndex(field => field.key === executionField)]),
-      sheets: result.sheets, values, missing: [...new Set(missing)], notes: result.notes, original: draft.original};
+    return {
+      name,
+      code,
+      url,
+      dimensions,
+      meta,
+      count: detailRecords.length,
+      query: selection.appliedQuery,
+      date: sourceDay(selection.row?.values[selection.meta.fields.findIndex((field) => field.key === executionField)]),
+      sheets: result.sheets,
+      values,
+      missing: [...new Set(missing)],
+      notes: result.notes,
+      original: draft.original,
+    };
   }
   const generationBlocker = generating
     ? '正在生成完整 Excel…'
@@ -846,11 +972,14 @@ export default function TemplateWorkbench({
                 ? '请先保存分类模板的固定筛选。'
                 : online && !selection.count
                   ? '没有符合筛选条件的记录，请调整筛选条件。'
-                  : online && (matrixMode || dynamic || detailMode || !!draft?.splitFields?.length) && (!Number.isSafeInteger(take) || (take ?? 0) < 1)
+                  : online &&
+                      (matrixMode || dynamic || detailMode || !!draft?.splitFields?.length) &&
+                      (!Number.isSafeInteger(take) || (take ?? 0) < 1)
                     ? '请输入正整数截取条数。'
                     : online && dynamic && Math.min(selection.count, take ?? 0) > 12000
                       ? '超过工作表容量，请减少截取条数。'
-                      : !(online && draft?.splitFields?.length) && matrixMode &&
+                      : !(online && draft?.splitFields?.length) &&
+                          matrixMode &&
                           sheets.some(
                             (sheet) =>
                               matrices.get(sheet.name) &&
@@ -982,30 +1111,32 @@ export default function TemplateWorkbench({
             </label>
           )}
           <fieldset disabled={busy || generating}>
-            <label className="desk-upload">
-              导入 XLSX 原件{' '}
-              <input
-                type="file"
-                accept=".xlsx"
-                onChange={(event) => {
-                  const file = event.target.files?.[0];
-                  event.target.value = '';
-                  if (!file || !maySwitch()) return;
-                  void run(async () => {
-                    if (!/\.xlsx$/i.test(file.name)) throw Error('请选择 XLSX 原件');
-                    await display({
-                      id: crypto.randomUUID(),
-                      name: file.name,
-                      filename: file.name,
-                      original: file,
-                      updated: 0,
-                      edits: {},
+            {(!online || !draft?.version) && (
+              <label className="desk-upload">
+                导入 XLSX 原件{' '}
+                <input
+                  type="file"
+                  accept=".xlsx"
+                  onChange={(event) => {
+                    const file = event.target.files?.[0];
+                    event.target.value = '';
+                    if (!file || !maySwitch()) return;
+                    void run(async () => {
+                      if (!/\.xlsx$/i.test(file.name)) throw Error('请选择 XLSX 原件');
+                      await display({
+                        id: crypto.randomUUID(),
+                        name: file.name,
+                        filename: file.name,
+                        original: file,
+                        updated: 0,
+                        edits: {},
+                      });
+                      setDirty(true);
                     });
-                    setDirty(true);
-                  });
-                }}
-              />
-            </label>
+                  }}
+                />
+              </label>
+            )}
             {!online && !!library.length && (
               <label>
                 {' '}
@@ -1090,51 +1221,57 @@ export default function TemplateWorkbench({
                     setRange={setConditionRange}
                     rules={draft.conditions?.[view.name] ?? []}
                     onChange={(rules) => {
-                      setDraft({ ...draft, conditions: { ...draft.conditions, [view.name]: rules } });
+                      setDraft({
+                        ...draft,
+                        conditions: { ...draft.conditions, [view.name]: rules },
+                      });
                       setDirty(true);
                     }}
                   />
                 )}
                 {showBindings && (
                   <section aria-label="绑定变量预览" className={styles.horizontalScroll}>
-                    {online && sourceMeta && (
-                      <>
-                        <p>
-                          {layouts?.[view.name]
-                            ? `已确认：${layouts[view.name].mode === 'batch' ? '一次巡检一列' : '一条记录一列'}，区域 ${layouts[view.name].start}:${layouts[view.name].end}`
-                            : matrix
-                              ? '已识别标准动态列：一条记录一列。'
-                              : '非标准动态列模板：请框选区域并确认一列代表什么。'}
-                        </p>
-                        <Button onClick={() => setConfiguringColumns(true)}>配置动态列</Button>{' '}
-                        {layouts?.[view.name] && (
-                          <Button
-                            onClick={() => {
-                              const next = { ...layouts };
-                              delete next[view.name];
-                              setDraft({ ...draft, columnLayouts: next });
-                              setDirty(true);
-                            }}
-                          >
-                            恢复自动识别
-                          </Button>
-                        )}
-                      </>
-                    )}
-                    {online && !matrix && !layouts?.[view.name] && (
-                      <DetailBandSettings
-                        key={`${draft.id}:${view.name}`}
-                        maximum={view.rows.length}
-                        initial={bands?.[view.name]}
-                        onChange={(band) => {
-                          const detailBands = { ...draft.detailBands };
-                          if (band) detailBands[view.name] = band;
-                          else delete detailBands[view.name];
-                          setDraft({ ...draft, detailBands });
-                          setDirty(true);
-                        }}
-                      />
-                    )}
+                    <div className={styles.layoutSettings}>
+                      {online && sourceMeta && (
+                        <fieldset>
+                          <legend>动态列</legend>
+                          <p>
+                            {layouts?.[view.name]
+                              ? `已确认：${layouts[view.name].mode === 'batch' ? '一次巡检一列' : '一条记录一列'}，区域 ${layouts[view.name].start}:${layouts[view.name].end}`
+                              : matrix
+                                ? '已识别标准动态列：一条记录一列。'
+                                : '非标准动态列模板：请框选区域并确认一列代表什么。'}
+                          </p>
+                          <Button onClick={() => setConfiguringColumns(true)}>配置动态列</Button>{' '}
+                          {layouts?.[view.name] && (
+                            <Button
+                              onClick={() => {
+                                const next = { ...layouts };
+                                delete next[view.name];
+                                setDraft({ ...draft, columnLayouts: next });
+                                setDirty(true);
+                              }}
+                            >
+                              恢复自动识别
+                            </Button>
+                          )}
+                        </fieldset>
+                      )}
+                      {online && !matrix && !layouts?.[view.name] && (
+                        <DetailBandSettings
+                          key={`${draft.id}:${view.name}`}
+                          maximum={view.rows.length}
+                          initial={bands?.[view.name]}
+                          onChange={(band) => {
+                            const detailBands = { ...draft.detailBands };
+                            if (band) detailBands[view.name] = band;
+                            else delete detailBands[view.name];
+                            setDraft({ ...draft, detailBands });
+                            setDirty(true);
+                          }}
+                        />
+                      )}
+                    </div>
                     {online && sourceMeta && (
                       <MappingSuggestions
                         key={JSON.stringify([draft.id, view.name, fieldLabels, bindings])}
@@ -1148,21 +1285,45 @@ export default function TemplateWorkbench({
                                 view.rows[coords(address).row - 1]?.cells.some(
                                   (cell) =>
                                     cell.address === address &&
-                                    (/\{[^{}]+\}/.test(draft.edits[view.name]?.[address] ?? cell.text) ||
+                                    (/\{[^{}]+\}/.test(
+                                      normalizeReportMarker(draft.edits[view.name]?.[address] ?? cell.text),
+                                    ) ||
                                       (!cell.formula &&
                                         !(draft.edits[view.name]?.[address] ?? cell.text) &&
                                         coords(address).row >= (bands?.[view.name]?.start ?? Infinity) &&
                                         coords(address).row <= (bands?.[view.name]?.end ?? 0))),
                                 ),
                             )
-                            .map(([address, labels]) => [address, labels.join(' / ')]),
+                            .map(([address, labels]) => [
+                              address,
+                              [
+                                draft.edits[view.name]?.[address] ??
+                                  view.rows[coords(address).row - 1].cells.find((cell) => cell.address === address)
+                                    ?.text,
+                                ...labels,
+                              ].join(' / '),
+                            ]),
                         )}
                         onAccept={(accepted) => {
+                          const edits = { ...draft.edits[view.name] };
+                          for (const address of Object.keys(accepted)) {
+                            const cell = view.rows[coords(address).row - 1]?.cells.find(
+                              (item) => item.address === address,
+                            );
+                            if (!cell) continue;
+                            const text = edits[address] ?? cell.text;
+                            const normalized = normalizeReportMarker(text);
+                            if (normalized !== text) edits[address] = normalized;
+                          }
                           setDraft({
                             ...draft,
+                            edits: { ...draft.edits, [view.name]: edits },
                             bindings: {
                               ...draft.bindings,
-                              [view.name]: { ...accepted, ...draft.bindings?.[view.name] },
+                              [view.name]: {
+                                ...accepted,
+                                ...draft.bindings?.[view.name],
+                              },
                             },
                           });
                           setDirty(true);
@@ -1203,7 +1364,10 @@ export default function TemplateWorkbench({
                     className={`template-preview${compare ? ' comparing' : showData ? ` ${styles.withSamples}` : ''}`}
                   >
                     <Sheet
-                      view={{ ...view, conditions: draft.conditions?.[view.name] }}
+                      view={{
+                        ...view,
+                        conditions: draft.conditions?.[view.name],
+                      }}
                       label="模板草稿"
                       annotations={annotations}
                       onUnbind={unbindCell}
@@ -1267,8 +1431,8 @@ export default function TemplateWorkbench({
                 {edit && showBindings && (
                   <div>
                     <strong>
-                      当前模板字段：{templateFieldName(view, edit.address, edit.text, draft.edits[view.name])}（
-                      {edit.address}）
+                      当前模板字段：
+                      {templateFieldName(view, edit.address, edit.text, draft.edits[view.name])}（{edit.address}）
                     </strong>
                     {sourceMeta ? (
                       <>
@@ -1297,7 +1461,11 @@ export default function TemplateWorkbench({
                           notFoundContent="没有匹配的字段"
                           options={[
                             { value: '', label: '不绑定', samples: [] },
-                            { value: '=formula', label: '使用公式', samples: [] },
+                            {
+                              value: '=formula',
+                              label: '使用公式',
+                              samples: [],
+                            },
                             ...sampleFields.map((field) => ({
                               value: field.key,
                               label: `${field.label} · ${field.key}`,
@@ -1368,12 +1536,19 @@ export default function TemplateWorkbench({
                               fields[edit.address] = binding === '=formula' ? { formula: formula.trim() } : binding;
                             else delete fields[edit.address];
                             const rules = { ...draft.repeats?.[view.name] };
-                            if (repeat && binding) rules[edit.address] = { key: rowKey, value: rowValue.trim() };
+                            if (repeat && binding)
+                              rules[edit.address] = {
+                                key: rowKey,
+                                value: rowValue.trim(),
+                              };
                             else delete rules[edit.address];
                             setDraft({
                               ...draft,
                               repeats: { ...draft.repeats, [view.name]: rules },
-                              bindings: { ...draft.bindings, [view.name]: fields },
+                              bindings: {
+                                ...draft.bindings,
+                                [view.name]: fields,
+                              },
                             });
                             setDirty(true);
                             setEdit(undefined);
@@ -1404,10 +1579,17 @@ export default function TemplateWorkbench({
                       setNotice('没有待保存的模板修改。');
                       return;
                     }
-                    const saved = await storeDraft({ ...latest, updated: Date.now() });
+                    const saved = await storeDraft({
+                      ...latest,
+                      updated: Date.now(),
+                    });
                     const current = activeDraft.current;
                     if (current?.id === latest.id && current !== latest) {
-                      const next = { ...saved, edits: current.edits, columnWidths: current.columnWidths };
+                      const next = {
+                        ...saved,
+                        edits: current.edits,
+                        columnWidths: current.columnWidths,
+                      };
                       inlineDraft.current = next;
                       setDraft(next);
                       setNotice('已保存，表格还有后续改动。');
@@ -1429,7 +1611,10 @@ export default function TemplateWorkbench({
               title="删除空白列"
               visible={columnToDelete !== undefined}
               okText="删除此列"
-              okButtonProps={{ 'aria-label': '删除此列', disabled: busy || !columnToDelete?.column.trim() }}
+              okButtonProps={{
+                'aria-label': '删除此列',
+                disabled: busy || !columnToDelete?.column.trim(),
+              }}
               onCancel={() => {
                 if (!busy) setColumnToDelete(undefined);
               }}
@@ -1445,9 +1630,12 @@ export default function TemplateWorkbench({
           <p role="status">{busy ? '正在读取或保存模板…' : notice}</p>
         </section>
         <fieldset hidden={online && section !== '巡检数据源'} className="desk-panel" disabled={busy || generating}>
-          <InspectionSource previewRows={sampleRows}
+          <InspectionSource
+            previewRows={sampleRows}
             take={take}
-            onTake={online && (detailMode || matrixMode || dynamic || !!draft?.splitFields?.length) ? setTake : undefined}
+            onTake={
+              online && (detailMode || matrixMode || dynamic || !!draft?.splitFields?.length) ? setTake : undefined
+            }
             detailMode={detailMode}
             matrixMode={matrixMode}
             onSource={setSourceMeta}
@@ -1457,17 +1645,25 @@ export default function TemplateWorkbench({
             templateId={draft?.id}
             classification={draft?.classification}
             defaults={draft?.defaults}
-            onSaveFilters={online && draft ? async defaults => {
-              setBusy(true);
-              try {
-                const saved = await storeDraft({ ...draft, filterFields, defaults });
-                setDraft(saved);
-                setDirty(false);
-                setNotice('筛选项已保存');
-              } finally {
-                setBusy(false);
-              }
-            } : undefined}
+            onSaveFilters={
+              online && draft
+                ? async (defaults) => {
+                    setBusy(true);
+                    try {
+                      const saved = await storeDraft({
+                        ...draft,
+                        filterFields,
+                        defaults,
+                      });
+                      setDraft(saved);
+                      setDirty(false);
+                      setNotice('筛选项已保存');
+                    } finally {
+                      setBusy(false);
+                    }
+                  }
+                : undefined
+            }
             onFiltersChange={(filterFields) => {
               if (!draft) return;
               setDraft({ ...draft, filterFields });
@@ -1496,10 +1692,22 @@ export default function TemplateWorkbench({
         {online && classifying && draft && (
           <ClassifyTemplate
             draft={draft}
+            selection={selection}
+            take={take ?? 0}
             onClose={() => setClassifying(false)}
-            onSave={async (fields) => {
-              setDraft(await storeDraft({ ...draft, splitFields: fields }));
-              setDirty(false); setNotice('已保存拆表字段');
+            onSave={async (fields, splitParents) => {
+              setDraft(
+                await storeDraft({
+                  ...draft,
+                  splitFields: fields,
+                  splitParents,
+                  splitSingleFields: undefined,
+                  actualOnly: false,
+                  cascadeFields: undefined,
+                }),
+              );
+              setDirty(false);
+              setNotice('已保存拆表字段');
               setClassifying(false);
             }}
           />
@@ -1611,7 +1819,11 @@ export default function TemplateWorkbench({
                   <Button
                     onClick={() =>
                       void run(async () => {
-                        const next = { ...draft, columnLayouts: sessionLayouts, updated: Date.now() };
+                        const next = {
+                          ...draft,
+                          columnLayouts: sessionLayouts,
+                          updated: Date.now(),
+                        };
                         setDraft(await storeDraft(next));
                         setSessionLayouts(undefined);
                         setDirty(false);
@@ -1677,21 +1889,31 @@ export default function TemplateWorkbench({
         {report && (!online || section === '巡检数据源') && (
           <section className="desk-panel desk-result" ref={resultPanel} aria-label="生成的完整报表">
             {report.dimensions && outputs ? (
-              <GroupReportTabs key={outputs[0].meta.id} outputs={outputs} saveBlocker={dirty || !draft?.version ? '请先点击上方「保存当前模板」，再保存报表。' : undefined} templateName={draft?.name ?? ''} active={activeGroup}
-                onChange={setActiveGroup} register={registerReport} />
-            ) : <><h3>本次报表 · {report.name}</h3>
-            {online ? (
-              <OnlineWorkbook
-                key={`${report.url}:${accepted}`}
-                name={report.name}
-                url={report.url}
-                readonly={!accepted}
-                runId={accepted ? report.meta.id : undefined}
+              <GroupReportTabs
+                key={outputs[0].meta.id}
+                outputs={outputs}
+                saveBlocker={dirty || !draft?.version ? '请先点击上方「保存当前模板」，再保存报表。' : undefined}
+                templateName={draft?.name ?? ''}
+                active={activeGroup}
+                onChange={setActiveGroup}
+                register={registerReport}
               />
             ) : (
-              <ReportEditor key={report.url} report={report} initialIndex={reportIndex} />
+              <>
+                <h3>本次报表 · {report.name}</h3>
+                {online ? (
+                  <OnlineWorkbook
+                    key={`${report.url}:${accepted}`}
+                    name={report.name}
+                    url={report.url}
+                    readonly={!accepted}
+                    runId={accepted ? report.meta.id : undefined}
+                  />
+                ) : (
+                  <ReportEditor key={report.url} report={report} initialIndex={reportIndex} />
+                )}
+              </>
             )}
-          </>}
           </section>
         )}
       </section>

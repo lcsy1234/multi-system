@@ -7,14 +7,16 @@ import type { SheetView } from '../utils/templateSheet';
 import type { SourceSelection } from '../types/sourceSelection';
 import type { FormatRule } from '../utils/reportConditions';
 
-export async function generateColumnWorkbook(request: JsonRequest, original: Blob, sheets: SheetView[], layouts: Record<string, ColumnLayout>, fields: SourceField[], records: InspectionRecord[], source?: Pick<SourceSelection,'query'|'count'>, conditions?: Record<string, FormatRule[]>): Promise<Blob> {
+import type { RuleSheet } from "../utils/automationSheets";
+
+export async function generateColumnWorkbook(request: JsonRequest, original: Blob, sheets: SheetView[], layouts: Record<string, ColumnLayout>, fields: SourceField[], records: InspectionRecord[], source?: Pick<SourceSelection,'query'|'count'>, conditions?: Record<string, FormatRule[]>, hybrid: Record<string, RuleSheet> = {}): Promise<Blob> {
   const form = new FormData();
   form.append('file', original, 'template.xlsx');
   const upload = await request<unknown>(FETCH_URLS.uploads, form);
   if (!upload || typeof upload !== 'object' || !('id' in upload) || typeof upload.id !== 'string') throw Error('模板上传响应无效');
   const result = await request<unknown>(FETCH_URLS.columnReports, {
     id: upload.id,
-    sheets: sheets.filter(sheet => layouts[sheet.name]).map(sheet => ({ name: sheet.name, rule: layouts[sheet.name], width: sheet.widths.length, height: sheet.rows.length,
+    sheets: sheets.filter(sheet => layouts[sheet.name]).map(sheet => hybrid[sheet.name] ?? ({ name: sheet.name, rule: layouts[sheet.name], width: sheet.widths.length, height: sheet.rows.length,
       conditions: layouts[sheet.name].mode === 'block' ? conditions?.[sheet.name] : undefined })),
     fields: fields.map(field => field.key),
     query: source?.query,

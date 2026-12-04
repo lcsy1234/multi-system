@@ -2,7 +2,7 @@ import { rowNumberColumn } from './rowNumberColumn';
 import { templateNames, templateTitle } from '../../utils/reportTemplateNames';
 import { resultFactoryCatalog } from './resultFactoryCatalog';
 import { useContext, useEffect, useState } from 'react';
-import { Alert, Button, Drawer, Form, Input, Select, Space, Table, Tag } from 'antd';
+import { Alert, Button, Drawer, Form, Input, Popconfirm, Select, Space, Table, Tag } from 'antd';
 import { FETCH_URLS } from '../../config.url.tablehandle';
 import { RequestContext } from '../../service';
 import { downloadFile } from '../../utils/download';
@@ -48,7 +48,7 @@ type Search = { line?: string; product?: string; rule?: string; date?: string; g
 
 const resultPath = (result: Result) => `${base}/${encodeURIComponent(result.jobId)}/${encodeURIComponent(result.groupKey)}`;
 
-export default function AutomationResults({ factories }: { factories: string[] }) {
+export default function AutomationResults({ factories, canDelete }: { factories: string[]; canDelete: boolean }) {
   const request = useContext(RequestContext);
   const [form] = Form.useForm();
   const factoryOptions = [...new Set([...Object.keys(resultFactoryCatalog), ...factories])].map(value => ({
@@ -83,12 +83,23 @@ export default function AutomationResults({ factories }: { factories: string[] }
     setBusy(true);
     setError('');
     void request<ResultPage>(`${base}?${params}`).then(value => {
-      if (active) setResult(value);
+      if (active) {
+        setResult(value);
+        setPage(current => Math.min(current, Math.max(1, Math.ceil(value.total / size))));
+      }
     }, error => {
       if (active) setError(errorText(error));
     }).finally(() => { if (active) setBusy(false); });
     return () => { active = false; };
   }, [request, factories, factory, state, search, page, revision]);
+  async function removeResult(row: Result) {
+    try {
+      await request(resultPath(row) + '/delete', {});
+      refresh(value => value + 1);
+    } catch (reason) {
+      setError(errorText(reason));
+    }
+  }
   return <section className={styles.results} aria-label="自动报表结果">
     <header className={styles.heading}><h3>自动报表结果</h3><span>共 {result.total} 条</span></header>
     {error && <Alert type="error" showIcon message={error} />}
@@ -113,7 +124,7 @@ export default function AutomationResults({ factories }: { factories: string[] }
       <div className={styles.actions}><Button type="primary" htmlType="submit">查询结果</Button>
         <Button onClick={() => refresh(value => value + 1)}>刷新结果</Button></div>
     </Form>
-    <Table<Result> size="middle" tableLayout="fixed" loading={busy} scroll={{ x: 1840 }} rowKey={row => `${row.jobId}/${row.groupKey}`} dataSource={result.items}
+    <Table<Result> rowClassName={row => row.state === 'PENDING_REVIEW' ? styles.pendingReview : ''} size="middle" tableLayout="fixed" loading={busy} scroll={{ x: 1840 }} rowKey={row => `${row.jobId}/${row.groupKey}`} dataSource={result.items}
       pagination={{ current: page, pageSize: size, total: result.total, showSizeChanger: false, onChange: setPage }}
       columns={[
           rowNumberColumn(page, size),
@@ -127,7 +138,12 @@ export default function AutomationResults({ factories }: { factories: string[] }
         { title: '计划时点（北京时间）', width: 166, ellipsis: true, render: (_, row) => asBeijing(row.plannedAt) },
         { title: '首次生成（北京时间）', width: 166, ellipsis: true, render: (_, row) => asBeijing(row.generatedAt) },
         { title: '状态', width: 105, ellipsis: true, render: (_, row) => <Tag color={row.state === 'FAILED' ? 'red' : row.state === 'CONFIRMED' ? 'green' : 'blue'}>{row.match ?? states[row.state] ?? row.state}</Tag> },
-        { title: '操作', width: 96, fixed: 'right', render: (_, row) => <Button type="link" onClick={() => setSelected(row)}>查看详情</Button> },
+        { title: '操作', width: canDelete ? 160 : 96, fixed: 'right', render: (_, row) => <Space size={0}>
+          <Button type="link" onClick={() => setSelected(row)}>查看详情</Button>
+          {canDelete && <Popconfirm title="确定删除这份报表？" okText="删除" cancelText="取消" onConfirm={() => removeResult(row)}>
+            <Button type="link" danger>删除</Button>
+          </Popconfirm>}
+        </Space> },
       ]} />
     <Drawer width="min(1120px, 96vw)" title={selected?.templateName} visible={!!selected} onClose={() => setSelected(undefined)} destroyOnClose>
       {selected && <ResultDetail key={resultPath(selected)} selection={selected} onChanged={() => refresh(value => value + 1)} />}
@@ -163,6 +179,15 @@ function ResultDetail({ selection, onChanged }: { selection: Result; onChanged: 
       setBusy(false);
     }
   }
+  async function savePdf(orientation: 'portrait' | 'landscape') {
+    setBusy(true); setError('');
+    try {
+      const {pdf} = await request<{pdf:string}>(`${path}/pdf?orientation=${orientation}`);
+      const url = URL.createObjectURL(new Blob([Uint8Array.from(atob(pdf), c => c.charCodeAt(0))],{type:'application/pdf'}));
+      downloadFile(url,`${detail?.templateName}-${detail?.dimensions.join('-')}-${orientation}.pdf`);
+      window.setTimeout(()=>URL.revokeObjectURL(url),1000);
+    } catch (error) { setError(errorText(error)); } finally { setBusy(false); }
+  }
   async function loadSource(current: number) {
     setError('');
     setBusy(true);
@@ -189,6 +214,7 @@ function ResultDetail({ selection, onChanged }: { selection: Result; onChanged: 
       {detail.errorMessage && <Alert type="error" showIcon message={detail.errorMessage} />}
       <Space wrap>
         {detail.hasWorkbook && <Button loading={busy} onClick={() => void openWorkbook()}>打开自动工作簿</Button>}
+        {detail.hasWorkbook && <><Button disabled={busy} onClick={()=>void savePdf('landscape')}>导出横向 PDF</Button><Button disabled={busy} onClick={()=>void savePdf('portrait')}>导出纵向 PDF</Button></>}
         {workbook && <Button onClick={() => {
           const url = URL.createObjectURL(workbook);
           downloadFile(url, `${detail.templateName}-${detail.factory}.xlsx`);

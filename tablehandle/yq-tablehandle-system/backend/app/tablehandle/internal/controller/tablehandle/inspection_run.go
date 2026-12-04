@@ -17,15 +17,19 @@ const inspectionLocalTime = "2006-01-02 15:04:05"
 const automationSKUField = "sku_codes"
 
 type inspectionRunScope struct {
-	discover     bool
-	timeField    string
-	hours        int
-	factoryField string
-	factories    []string
-	splitFields  []string
-	skuField     string
-	filters      []inspectionFilter
-	keyword      string
+	timing report.TriggerRules
+	discover      bool
+	timeField     string
+	hours         int
+	factoryField  string
+	factories     []string
+	cascadeFields []string
+	splitParents  []string
+	actualOnly    bool
+	splitFields   []string
+	skuField      string
+	filters       []inspectionFilter
+	keyword       string
 }
 
 type preparedInspectionRun struct {
@@ -45,14 +49,19 @@ func prepareInspectionRun(ctx context.Context, source inspectionSource, scope in
 	if scope.timeField == "stat_date" || !strings.Contains(inspectionDateFields, "|"+scope.timeField+"|") {
 		return preparedInspectionRun{}, apiError{400, "来源时间字段未配置北京时间格式"}
 	}
-	split := report.SplitFactoryReportsBySKU
-	if scope.discover {
-		split = report.DiscoverInspectionCombinations
+	split := func(rows []map[string]string) (report.FactoryReportSplit, error) {
+		if scope.discover {
+			if scope.splitParents != nil {
+				return report.DiscoverPaths(scope.factoryField, scope.splitFields, scope.factories, scope.skuField, rows, scope.splitParents, scope.actualOnly)
+			}
+			return report.DiscoverInspectionCombinations(scope.factoryField, scope.splitFields, scope.factories, scope.skuField, rows, scope.cascadeFields)
+		}
+		return report.SplitFactoryReportsBySKU(scope.factoryField, scope.splitFields, scope.factories, scope.skuField, rows)
 	}
-	if _, err := split(scope.factoryField, scope.splitFields, scope.factories, scope.skuField, nil); err != nil {
+	if _, err := split(nil); err != nil {
 		return preparedInspectionRun{}, apiError{400, err.Error()}
 	}
-	from, until, err := report.ScheduledWindow(planned.In(time.FixedZone("CST", 8*60*60)), scope.hours)
+	from, until, err := scope.timing.Window(planned, scope.hours)
 	if err != nil {
 		return preparedInspectionRun{}, apiError{400, err.Error()}
 	}
@@ -66,7 +75,11 @@ func prepareInspectionRun(ctx context.Context, source inspectionSource, scope in
 			return err
 		}
 		count := (*meta)["count"].(int)
-		if count > inspectionBatchCapacity {
+		take := count
+		if scope.timing.Take > 0 {
+			take = min(take, scope.timing.Take)
+		}
+		if take > inspectionBatchCapacity {
 			return apiError{422, "自动巡检报表来源超过批次容量"}
 		}
 		allowed := map[string]bool{}
@@ -83,7 +96,7 @@ func prepareInspectionRun(ctx context.Context, source inspectionSource, scope in
 		if count == 0 {
 			return nil
 		}
-		input := columnReportRequest{Query: query, Take: count, ExpectedCount: count}
+		input := columnReportRequest{Query: query, Take: take, ExpectedCount: count}
 		if err := readColumnRecords(ctx, &input, reader("query"), fields); err != nil {
 			return err
 		}
@@ -93,7 +106,7 @@ func prepareInspectionRun(ctx context.Context, source inspectionSource, scope in
 	if err != nil {
 		return preparedInspectionRun{}, err
 	}
-	run.split, err = split(scope.factoryField, scope.splitFields, scope.factories, scope.skuField, run.records)
+	run.split, err = split(run.records)
 	if err != nil {
 		return preparedInspectionRun{}, apiError{422, err.Error()}
 	}

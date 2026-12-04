@@ -109,13 +109,19 @@ export type SheetView = {
   rows: { height: number; cells: ViewCell[] }[];
 };
 
+// Legacy report templates use $caption[].Field for detail rows and $caption.Field for headers.
+export function normalizeReportMarker(text: string) {
+  return text.replace(/\$([\p{L}\p{N}_]+)(\[\])?\.([A-Za-z_][A-Za-z0-9_]*)/gu,
+    (_, caption, detail, field) => detail ? `{明细.${caption}.${field}变量}` : `{${caption}.${field}}`);
+}
+
 export function bindingTargets(sheet: SheetView, addresses: string[], edits: Record<string, string> = {}) {
   const cells = new Map(sheet.rows.flatMap(row => row.cells.map(cell => [cell.address, cell] as const)));
   const targets = new Map<string, string>();
   const writable = (address: string) => {
     const cell = cells.get(address);
     const text = edits[address] ?? cell?.text ?? "";
-    return cell && !cell.formula && (!text.trim() || /\{[^{}]+\}/.test(text));
+    return cell && !cell.formula && (!text.trim() || /\{[^{}]+\}/.test(normalizeReportMarker(text)));
   };
   for (const address of addresses) {
     const cell = cells.get(address);
@@ -348,7 +354,7 @@ export async function exportWorkbook(original: Blob, sheets: SheetView[], values
           old.remove();
         }
         updated.setAttribute('min',key); updated.setAttribute('max',key);
-        updated.setAttribute('width',String(Math.max(0, (pixels-5)/7))); updated.setAttribute('customWidth','1');
+        updated.setAttribute('width',String((pixels-5)/7)); updated.setAttribute('customWidth','1');
         cols.insertBefore(updated,elements(cols,'col').find(def=>numeric(def,'min',1)>column) ?? null);
       }
     }

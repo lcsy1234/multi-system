@@ -52,6 +52,14 @@ func bindAutomationResults(group *ghttp.RouterGroup, store ledger.Store, access 
 	group.GET(result, automationHandler(access, false, func(req *ghttp.Request, principal automationPrincipal) (any, error) {
 		return authorizedResult(req, store, principal)
 	}))
+	group.POST(result+"/delete", automationHandler(access, true, func(req *ghttp.Request, principal automationPrincipal) (any, error) {
+		key := req.GetRouter("group").String()
+		if !archiveID.MatchString(key) {
+			return nil, apiError{400, "拆表组合编号无效"}
+		}
+		err := store.DeleteAutomationResult(req.Context(), principal.Factories, req.GetRouter("id").String(), key, principal.Name)
+		return map[string]bool{"deleted": err == nil}, err
+	}))
 	group.GET(result+"/workbook", automationHandler(access, false, func(req *ghttp.Request, principal automationPrincipal) (any, error) {
 		id, key := req.GetRouter("id").String(), req.GetRouter("group").String()
 		if !archiveID.MatchString(key) {
@@ -59,6 +67,14 @@ func bindAutomationResults(group *ghttp.RouterGroup, store ledger.Store, access 
 		}
 		book, err := store.AuthorizedAutomationWorkbook(req.Context(), principal.Factories, id, key)
 		return map[string]any{"workbook": book}, err
+	}))
+	group.GET(result+"/pdf", automationHandler(access, false, func(req *ghttp.Request, principal automationPrincipal) (any, error) {
+		book, err := store.AuthorizedAutomationWorkbook(req.Context(), principal.Factories, req.GetRouter("id").String(), req.GetRouter("group").String())
+		if err != nil {
+			return nil, err
+		}
+		pdf, err := resultPDF(req.Context(), book, req.URL.Query().Get("orientation"))
+		return map[string]any{"pdf": pdf}, err
 	}))
 	group.GET(result+"/rows", automationHandler(access, false, func(req *ghttp.Request, principal automationPrincipal) (any, error) {
 		return automationResultRows(req, store, principal)

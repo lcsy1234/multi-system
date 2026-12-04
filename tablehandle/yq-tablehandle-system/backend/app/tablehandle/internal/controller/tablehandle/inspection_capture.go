@@ -15,16 +15,20 @@ import (
 const inspectionCaptureLease = 2 * time.Minute
 
 type inspectionScheduleRules struct {
-	Discover     bool                `json:"discover,omitempty"`
-	DailyTime    string              `json:"dailyTime"`
-	TimeField    string              `json:"timeField"`
-	FactoryField string              `json:"factoryField"`
-	Factories    []string            `json:"factories"`
-	SplitFields  []string            `json:"splitFields"`
-	SKUField     string              `json:"skuField,omitempty"`
-	Filters      []inspectionFilter  `json:"filters"`
-	Keyword      string              `json:"keyword"`
-	Sheets       []columnReportSheet `json:"sheets"`
+	report.TriggerRules
+	Discover      bool                `json:"discover,omitempty"`
+	DailyTime     string              `json:"dailyTime"`
+	TimeField     string              `json:"timeField"`
+	FactoryField  string              `json:"factoryField"`
+	Factories     []string            `json:"factories"`
+	SplitFields   []string            `json:"splitFields"`
+	CascadeFields []string            `json:"cascadeFields"`
+	SplitParents  []string            `json:"splitParents,omitempty"`
+	ActualOnly    bool                `json:"actualOnly,omitempty"`
+	SKUField      string              `json:"skuField,omitempty"`
+	Filters       []inspectionFilter  `json:"filters"`
+	Keyword       string              `json:"keyword"`
+	Sheets        []columnReportSheet `json:"sheets"`
 }
 
 func captureNextInspection(ctx context.Context, store ledger.Store, source inspectionSource, now func() time.Time) (*ledger.AutomationJob, error) {
@@ -67,8 +71,8 @@ func captureInspectionJob(ctx context.Context, store ledger.Store, source inspec
 		return err
 	}
 	scope := inspectionRunScope{
-		discover: rules.Discover, timeField: rules.TimeField, hours: release.WindowHours, factoryField: rules.FactoryField,
-		factories: rules.Factories, splitFields: rules.SplitFields, skuField: rules.SKUField, filters: rules.Filters, keyword: rules.Keyword,
+		timing: rules.TriggerRules, discover: rules.Discover, timeField: rules.TimeField, hours: release.WindowHours, factoryField: rules.FactoryField,
+		factories: rules.Factories, splitFields: rules.SplitFields, cascadeFields: rules.CascadeFields, splitParents: rules.SplitParents, actualOnly: rules.ActualOnly, skuField: rules.SKUField, filters: rules.Filters, keyword: rules.Keyword,
 	}
 	run, err := prepareInspectionRun(ctx, source, scope, job.PlannedAt)
 	if err != nil {

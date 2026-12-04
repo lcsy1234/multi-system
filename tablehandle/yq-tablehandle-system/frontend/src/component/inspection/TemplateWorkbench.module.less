@@ -74,6 +74,15 @@
 .recommendationList { max-height: 12rem; overflow: auto; padding-left: 1.5rem; margin: 4px 0 12px; }
 @media (min-width: 1050px) { .withChat { padding-right: 380px; } }
 
+.layoutSettings {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 20rem), 1fr));
+  align-items: start;
+  gap: 12px 24px;
+  > fieldset > legend { margin: 0; font-size: 16px; font-weight: 600; }
+  > fieldset > p { margin: 6px 0 8px; }
+}
+
 .groupTabScroll {
   overflow-x: auto;
   max-width: 100%;

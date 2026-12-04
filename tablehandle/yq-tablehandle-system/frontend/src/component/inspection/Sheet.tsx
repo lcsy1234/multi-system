@@ -1,6 +1,6 @@
-import { useMemo, type ReactNode } from "react";
+import { useMemo, useState, useRef, type ReactNode } from "react";
 import { Button } from "antd";
-import type { SheetView } from "../../utils/templateSheet";
+import { colName, type SheetView } from "../../utils/templateSheet";
 import {conditionFill} from '../../utils/reportConditions';
 import styles from "./Sheet.module.less";
 
@@ -9,6 +9,7 @@ export default function Sheet({
   edits,
   annotations,
   onUnbind,
+  onResize,
   onEdit,
   renderEditor,
   allowFormulaEdit,
@@ -19,6 +20,7 @@ export default function Sheet({
   view: SheetView;
   edits?: Record<string, string>;
   annotations?: Record<string, { key: string; label?: string; value?: string }>;
+  onResize?: (column: number, pixels: number) => void;
   onUnbind?: (address: string) => void;
   onEdit?: (address: string, text: string) => void;
   allowFormulaEdit?: boolean;
@@ -44,6 +46,10 @@ export default function Sheet({
     return { spans, columns };
   }, [view, edits, annotations]);
   const widths = [...view.widths, ...Array<number>(extension.columns).fill(view.defaultWidth)];
+  const drag = useRef<{index:number; x:number; width:number}>();
+  const [live, setLive] = useState<{index:number; width:number}>();
+  if (live) widths[live.index] = live.width;
+  const limit = (width:number) => Math.min(1200,Math.max(24,Math.round(width)));
   return (
     <div className={styles.root}>
       <h3>{label}</h3>
@@ -60,6 +66,15 @@ export default function Sheet({
               <col key={index} style={{ width }} />
             ))}
           </colgroup>
+          {onResize && <thead><tr>{view.widths.map((width,index) => <th key={index}>{colName(index+1)}
+            <span className={styles.resize} role="separator" aria-orientation="vertical" tabIndex={0}
+              aria-label={`调整 ${colName(index+1)} 列宽`} aria-valuenow={Math.round(widths[index])} aria-valuemin={24} aria-valuemax={1200}
+              onKeyDown={e=>{if(e.key==='ArrowRight'||e.key==='ArrowLeft'){e.preventDefault();onResize(index+1,limit(width+(e.key==='ArrowRight'?8:-8)));}}}
+              onPointerDown={e=>{if(e.button!==0)return;e.preventDefault();e.currentTarget.setPointerCapture(e.pointerId);drag.current={index,x:e.clientX,width};}}
+              onPointerMove={e=>{const d=drag.current;if(d?.index===index)setLive({index,width:limit(d.width+e.clientX-d.x)});}}
+              onPointerUp={e=>{const d=drag.current;if(d?.index===index && e.clientX!==d.x)onResize(index+1,limit(d.width+e.clientX-d.x));drag.current=undefined;setLive(undefined);}}
+              onLostPointerCapture={()=>{drag.current=undefined;setLive(undefined);}} />
+          </th>)}</tr></thead>}
           <tbody>
             {view.rows.map((row, index) => (
               <tr key={index} style={{ height: `${row.height}pt` }}>

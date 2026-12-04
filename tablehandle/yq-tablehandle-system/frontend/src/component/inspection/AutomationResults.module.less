@@ -37,3 +37,9 @@
   :global(.ant-table-thead) > tr > th { background: #f4f7f5; color: #42564a; font-weight: 600; }
   :global(.ant-table-pagination) { padding-inline: 16px; }
 }
+
+.results :global(.ant-table-tbody) > tr.pendingReview > td,
+.results :global(.ant-table-tbody) > tr.pendingReview:hover > td,
+.results :global(.ant-table-tbody) > tr.pendingReview > td:global(.ant-table-cell-row-hover) {
+  background: #ffccc7;
+}

@@ -5,6 +5,10 @@ export type Classification = { conditions?: {key:string;value:string;label:strin
 export type TemplateDraft = {
   classification?: Classification;
   splitFields?: string[];
+  cascadeFields?: string[];
+  splitParents?: string[];
+  splitSingleFields?: string[];
+  actualOnly?: boolean;
   id: string;
   name: string;
   version?: number;

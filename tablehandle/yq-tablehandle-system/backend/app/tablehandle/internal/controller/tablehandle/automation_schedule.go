@@ -13,7 +13,6 @@ import (
 	"github.com/gogf/gf/v2/net/ghttp"
 	"github.com/gogf/gf/v2/os/glog"
 	"multi-system/yq-tablehandle-system/backend/app/tablehandle/internal/logic/ledger"
-	"multi-system/yq-tablehandle-system/backend/app/tablehandle/internal/logic/report"
 )
 
 const automationFactoryField = "factory_code"
@@ -189,7 +188,10 @@ func previewAutomationSchedule(ctx context.Context, store ledger.Store, principa
 	if err != nil {
 		return nil, time.Time{}, err
 	}
-	planned, err := report.NextDailySchedule(now, input.DailyTime)
+	if input.Rules.Take < 0 || input.Rules.Take > 20 {
+		return nil, time.Time{}, apiError{400, "截取条数应为 1 至 20"}
+	}
+	planned, err := input.Rules.Next(now, input.DailyTime)
 	if err != nil {
 		return nil, time.Time{}, apiError{400, err.Error()}
 	}
@@ -203,8 +205,8 @@ func previewAutomationSchedule(ctx context.Context, store ledger.Store, principa
 	}
 	rules := input.Rules
 	run, err := prepareInspectionRun(ctx, source, inspectionRunScope{
-		discover: rules.Discover, timeField: rules.TimeField, hours: input.WindowHours, factoryField: rules.FactoryField,
-		factories: rules.Factories, splitFields: rules.SplitFields, skuField: rules.SKUField, filters: rules.Filters, keyword: rules.Keyword,
+		timing: rules.TriggerRules, discover: rules.Discover, timeField: rules.TimeField, hours: input.WindowHours, factoryField: rules.FactoryField,
+		factories: rules.Factories, splitFields: rules.SplitFields, cascadeFields: rules.CascadeFields, splitParents: rules.SplitParents, actualOnly: rules.ActualOnly, skuField: rules.SKUField, filters: rules.Filters, keyword: rules.Keyword,
 	}, planned)
 	if err != nil {
 		return nil, time.Time{}, err
@@ -298,9 +300,12 @@ func configureInspectionRun(ctx context.Context, store ledger.Store, principal a
 		return ledger.Template{}, ledger.Conflict
 	}
 	var config struct {
-		SplitFields  []string
-		FilterFields []string
-		Defaults     map[string]string
+		SplitFields   []string
+		CascadeFields []string
+		SplitParents  []string
+		ActualOnly    bool
+		FilterFields  []string
+		Defaults      map[string]string
 	}
 	if err := json.Unmarshal(template.Config, &config); err != nil {
 		return ledger.Template{}, err
@@ -308,6 +313,9 @@ func configureInspectionRun(ctx context.Context, store ledger.Store, principal a
 	input.Rules.Discover = template.Classification == nil && len(config.SplitFields) > 0
 	if input.Rules.Discover {
 		input.Rules.SplitFields = config.SplitFields
+		input.Rules.CascadeFields = config.CascadeFields
+		input.Rules.SplitParents = config.SplitParents
+		input.Rules.ActualOnly = config.ActualOnly
 		input.Rules.SKUField = ""
 		if slices.Contains(config.SplitFields, automationSKUField) {
 			input.Rules.SKUField = automationSKUField

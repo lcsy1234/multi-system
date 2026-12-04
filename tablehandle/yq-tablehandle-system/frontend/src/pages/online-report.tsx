@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Button } from 'antd';
+import { Button, Tabs } from 'antd';
 import TemplateWorkbench from '../component/inspection/TemplateWorkbench';
 import ArchiveTable from '../component/inspection/ArchiveTable';
 import AutomationSchedule from '../component/inspection/AutomationSchedule';
@@ -23,5 +23,10 @@ export default function OnlineReport() {
   const [legacy,setLegacy]=useState(false);
   return <main className={styles.page}><div className="eyebrow">工厂工作台 / 智能填报</div><h1>在线表格填报</h1>
     <div className={styles.layout}><nav aria-label="填报模块">{sections.map(item => <button key={item} aria-current={section === item ? 'page' : undefined} onClick={() => setSection(item)}>{item === '巡检数据源' ? '固定筛选' : item}</button>)}</nav>
-      <div className={styles.content}><div hidden={section === '报表记录' || section === '自动巡检计划'}><TemplateWorkbench online section={section} onSection={setSection}/></div>{section === '自动巡检计划' && <AutomationSchedule />}{section==='报表记录' && <div hidden={!legacy}>{legacy&&<><Button onClick={()=>setLegacy(false)}>返回服务端报表记录</Button><LegacyHistory/></>}</div>}<div hidden={section!=='报表记录'||legacy}><ArchiveTable runs active={section==='报表记录'&&!legacy} onLegacy={()=>setLegacy(true)}/>{section==='报表记录'&&!legacy&&<AutomationSchedule resultsOnly/>}</div></div></div></main>;
+      <div className={styles.content}><div hidden={section === '报表记录' || section === '自动巡检计划'}><TemplateWorkbench online section={section} onSection={setSection}/></div>{section === '自动巡检计划' && <AutomationSchedule />}{section === '报表记录' && <Tabs defaultActiveKey="automatic" items={[
+        { key: 'automatic', label: '自动生成', children: <AutomationSchedule resultsOnly /> },
+        { key: 'manual', label: '手工填报', children: legacy
+          ? <><Button onClick={() => setLegacy(false)}>返回手工报表记录</Button><LegacyHistory /></>
+          : <ArchiveTable runs active onLegacy={() => setLegacy(true)} /> },
+      ]} />}</div></div></main>;
 }
